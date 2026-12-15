@@ -43,8 +43,8 @@ Convenciones de esta etapa:
 
 - [Glosario](glossary.md): los términos del dominio tal como los define el DER.
 - [Contexto del sistema (C4 nivel 1)](architecture/c4-context.md): actores y sistemas externos.
-- [Contenedores (C4 nivel 2)](architecture/c4-containers.md): SPA web, API NestJS sobre Bun,
-  PostgreSQL, almacenamiento de archivos y estructura propuesta del monorepo.
+- [Contenedores (C4 nivel 2)](architecture/c4-containers.md): SPA web, API NestJS sobre Bun, PostgreSQL, almacenamiento de archivos y estructura propuesta del monorepo.
+- [Modelo de datos consolidado](architecture/data-model.md): el DER v9 traducido a diseño físico por dominio, con invarianzas, cómputos y convenciones del futuro schema Drizzle.
 - La fuente funcional: [DER_Computacion.md](../DER_Computacion.md).
 
 ## Documentos
@@ -98,7 +98,8 @@ api, architecture/deployment, architecture/nfr): no hay código que las sostenga
 | Institución | Cómputo de **Llegada tarde** (si cuenta como falta) y fórmula del porcentaje, por clases o por minutos (Diseño funcional L141) | [ADR 0007](adr/0007-attendance-states-seed.md), [c4-containers](architecture/c4-containers.md) |
 | Institución / Jefatura de Preceptoría | Ventana de corrección de asistencia: mecanismo exacto, longitud y quién la otorga en el piloto | [ADR 0008](adr/0008-preceptoria-attendance-correction-window.md) |
 | Institución (usuario) | Modelo de planilla de cierre de la institución (el usuario la compartirá) y mapeo de columnas al DER (DER §7; Estado del proyecto, pendiente #3) | [ADR 0012](adr/0012-reports-output-phases.md), [c4-context](architecture/c4-context.md) |
-| Institución y equipo de backend | Alta y gestión de cuentas de usuario (flujo silencioso en todas las fuentes) | [ADR 0006](adr/0006-auth-cookie-session.md) |
+| Backend | Expiración, renovación y atributos de la cookie de sesión, y protección CSRF | [ADR 0006](adr/0006-auth-cookie-session.md) |
+| Backend | Recuperación de acceso de una cuenta (contraseña olvidada) | [ADR 0006](adr/0006-auth-cookie-session.md) |
 | Institución | Quién edita el primer informe conceptual en el piloto (DER §7 lo asigna a Jefatura de Preceptoría, diferida) | [ADR 0009](adr/0009-pilot-minimal-roles.md) |
 | Institución / equipo pedagógico | Alcance de la regla de letras: si cubre solo el mismo bloque o puede atravesar bloques y cuatrimestres del mismo programa (DER §6; Estado del proyecto, pendiente #1) | [DER_Computacion.md](../DER_Computacion.md) §6 |
 | Backend y arquitectura | Expiración y renovación de sesiones, atributos de cookie y protección CSRF | [ADR 0006](adr/0006-auth-cookie-session.md) |

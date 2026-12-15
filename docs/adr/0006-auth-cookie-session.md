@@ -59,5 +59,5 @@ navegador en una cookie `httpOnly`. No se usan tokens JWT sin estado.
 
 ## Open questions
 
-- Alta y gestión de cuentas de usuario (quién crea, edita y da de baja usuarios; recuperación de acceso): TBD (owner: institución y equipo de backend); el flujo está silencioso en todas las fuentes del proyecto.
+- Alta y gestión de cuentas de usuario (quién crea, edita y da de baja usuarios; recuperación de acceso): decidido (15/12/2026) — un **super administrador** sembrado al arrancar el sistema da de alta, edita y da de baja todas las cuentas y accede a todo; no hay auto-registro. Ver [ADR 0009](0009-pilot-minimal-roles.md).
 - Expiración, renovación y atributos de la cookie de sesión, y protección CSRF: TBD (owner: equipo de backend).

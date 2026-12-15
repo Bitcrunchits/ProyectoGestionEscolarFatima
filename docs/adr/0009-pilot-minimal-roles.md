@@ -41,7 +41,7 @@ Los roles del piloto son tres:
 |---|---|---|
 | Docente | Libro de aula, asistencia de las clases que dicta, matriz de evaluación, ficha del alumno e informes de trayectoria. | DER §3, §4, §6, §7 |
 | Preceptoría | Vincula materias con divisiones, asigna docentes por materia, curso y división de todos los turnos y registra matrículas; registra días sin clase; consulta la asistencia y la corrige dentro de la ventana autorizada; configura bloques horarios y bloques de contenido. | Estructura v9 L31-L33, L45-L48; DER §2, §3, §5; [ADR 0008](0008-preceptoria-attendance-correction-window.md), [ADR 0010](0010-master-data-entry-crud.md) |
-| Administrador (técnico-administrativo) | Crea el ciclo lectivo, los turnos, los ciclos formativos, los cursos y las divisiones; configura el catálogo de áreas y espacios curriculares. | Estructura v9, L27 |
+| Administrador (super administrador, técnico-administrativo) | Se **siembra al arrancar el sistema**: inicia todo — da de alta usuarios, ciclos lectivos, turnos, ciclos formativos, cursos, divisiones, áreas y espacios curriculares — y accede a todo. No recibe datos académicos de alumnos (los datos de alumnos los carga Preceptoría). | Decisión del usuario (15/12/2026); Estructura v9, L27 |
 
 Roles diferidos:
 
