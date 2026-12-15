@@ -2,8 +2,10 @@
 title: 0012 — Salida de informes y planillas de cierre en tres fases
 owner: TBD
 sources:
-  - TBD
-verified: TBD (greenfield, no git history yet)
+  - DER_Computacion.md
+  - doc_source/01_Documentos_vigentes/Estado_Proyecto_Computacion.md
+  - doc_source/01_Documentos_vigentes/Diseno_funcional_Computacion.docx
+verified: 954482d
 status: draft
 ---
 

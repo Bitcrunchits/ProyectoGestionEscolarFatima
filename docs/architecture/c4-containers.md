@@ -2,8 +2,9 @@
 title: Contenedores (C4 nivel 2)
 owner: TBD
 sources:
-  - TBD
-verified: TBD (greenfield, no git history yet)
+  - DER_Computacion.md
+  - doc_source/01_Documentos_vigentes/Diseno_funcional_Computacion.docx
+verified: 954482d
 status: draft
 ---
 

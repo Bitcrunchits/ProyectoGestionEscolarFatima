@@ -2,8 +2,9 @@
 title: 0006 — Autenticación por sesión de servidor en cookie httpOnly
 owner: TBD
 sources:
-  - TBD
-verified: TBD (greenfield, no git history yet)
+  - DER_Computacion.md
+  - doc_source/01_Documentos_vigentes/Estructura_Organizativa_Confirmada.md
+verified: 954482d
 status: draft
 ---
 

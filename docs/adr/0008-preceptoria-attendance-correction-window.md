@@ -2,8 +2,10 @@
 title: 0008 — Corrección de asistencia por Preceptoría con ventana autorizada y auditoría
 owner: TBD
 sources:
-  - TBD
-verified: TBD (greenfield, no git history yet)
+  - DER_Computacion.md
+  - doc_source/01_Documentos_vigentes/Estructura_Organizativa_Confirmada.md
+  - doc_source/00_LEER_PRIMERO.md
+verified: 954482d
 status: draft
 ---
 

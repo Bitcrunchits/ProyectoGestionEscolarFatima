@@ -1,3 +1,15 @@
+---
+title: Gestión escolar — módulo de Computación · documentación
+owner: TBD
+sources:
+  - DER_Computacion.md
+  - doc_source/01_Documentos_vigentes/Estructura_Organizativa_Confirmada.md
+  - doc_source/01_Documentos_vigentes/Estado_Proyecto_Computacion.md
+  - doc_source/01_Documentos_vigentes/Diseno_funcional_Computacion.docx
+verified: 954482d
+status: draft
+---
+
 # Gestión escolar — módulo de Computación · documentación
 
 Documentación de arquitectura, escrita como código, de una aplicación de gestión escolar
@@ -9,17 +21,19 @@ observaciones de convivencia). La fuente funcional es
 
 ## Estado
 
-**Pre-código (greenfield).** Todavía no existe código, `package.json`, configuraciones ni
-historial de git (el repositorio se inicializó sin commits). Todo lo que hay en `docs/`
-describe el plan acordado, no una implementación.
+**Pre-código (greenfield).** Todavía no existe código, `package.json` ni configuraciones.
+El repositorio tiene su commit base `954482d`, que contiene esta documentación y el material
+de referencia (`DER_Computacion.md` y `doc_source/`). Todo lo que hay en `docs/` describe el
+plan acordado, no una implementación.
 
 Convenciones de esta etapa:
 
-- Todos los documentos llevan en el front matter `status: draft`, `owner: TBD` y
-  `verified: TBD (greenfield, no git history yet)`: no hay commit con el cual verificarlos
-  contra el código.
-- `sources` queda en `TBD` porque no hay archivos de código que describir; la fuente
-  funcional citada en el cuerpo es [DER_Computacion.md](../DER_Computacion.md).
+- Los 16 documentos llevan en el front matter `status: draft`, `owner: TBD` y
+  `verified: 954482d` (el commit base de esta documentación): todavía no hay código contra el
+  cual verificarlos.
+- `sources` lista en cada documento las fuentes que cita su cuerpo — el DER y, según el
+  documento, la estructura organizativa confirmada, el estado del proyecto, el mapa de
+  fuentes y el diseño funcional —; no hay archivos de código que describir.
 - El **estado de cada decisión** (`accepted`) está en el cuerpo de su ADR, no en el front
   matter: el front matter describe la frescura del documento.
 - Lo deducido y no leído se marca con `> Inferred: …`; lo que falta decidir queda como

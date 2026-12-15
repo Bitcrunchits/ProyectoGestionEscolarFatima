@@ -2,8 +2,11 @@
 title: Glosario del dominio
 owner: TBD
 sources:
-  - TBD
-verified: TBD (greenfield, no git history yet)
+  - DER_Computacion.md
+  - doc_source/01_Documentos_vigentes/Estructura_Organizativa_Confirmada.md
+  - doc_source/01_Documentos_vigentes/Estado_Proyecto_Computacion.md
+  - doc_source/01_Documentos_vigentes/Diseno_funcional_Computacion.docx
+verified: 954482d
 status: draft
 ---
 

@@ -2,8 +2,10 @@
 title: 0010 — Carga de datos maestros por pantallas CRUD administrativas
 owner: TBD
 sources:
-  - TBD
-verified: TBD (greenfield, no git history yet)
+  - DER_Computacion.md
+  - doc_source/01_Documentos_vigentes/Estructura_Organizativa_Confirmada.md
+  - doc_source/01_Documentos_vigentes/Diseno_funcional_Computacion.docx
+verified: 954482d
 status: draft
 ---
 

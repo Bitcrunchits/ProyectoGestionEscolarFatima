@@ -2,8 +2,8 @@
 title: 0002 — React 19 + Vite en el frontend
 owner: TBD
 sources:
-  - TBD
-verified: TBD (greenfield, no git history yet)
+  - DER_Computacion.md
+verified: 954482d
 status: draft
 ---
 

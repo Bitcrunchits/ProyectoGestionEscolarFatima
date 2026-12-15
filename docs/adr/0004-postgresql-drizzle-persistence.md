@@ -2,8 +2,8 @@
 title: 0004 — PostgreSQL y Drizzle como persistencia
 owner: TBD
 sources:
-  - TBD
-verified: TBD (greenfield, no git history yet)
+  - DER_Computacion.md
+verified: 954482d
 status: draft
 ---
 

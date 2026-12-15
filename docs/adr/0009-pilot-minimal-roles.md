@@ -2,8 +2,9 @@
 title: 0009 — Roles mínimos del piloto
 owner: TBD
 sources:
-  - TBD
-verified: TBD (greenfield, no git history yet)
+  - DER_Computacion.md
+  - doc_source/01_Documentos_vigentes/Estructura_Organizativa_Confirmada.md
+verified: 954482d
 status: draft
 ---
 

@@ -2,8 +2,8 @@
 title: 0003 — NestJS modular monolith sobre Bun
 owner: TBD
 sources:
-  - TBD
-verified: TBD (greenfield, no git history yet)
+  - DER_Computacion.md
+verified: 954482d
 status: draft
 ---
 

@@ -2,8 +2,12 @@
 title: 0011 — Programa anual compartido por materia y año
 owner: TBD
 sources:
-  - TBD
-verified: TBD (greenfield, no git history yet)
+  - DER_Computacion.md
+  - doc_source/01_Documentos_vigentes/Estructura_Organizativa_Confirmada.md
+  - doc_source/01_Documentos_vigentes/Estado_Proyecto_Computacion.md
+  - doc_source/00_LEER_PRIMERO.md
+  - doc_source/01_Documentos_vigentes/Diseno_funcional_Computacion.docx
+verified: 954482d
 status: draft
 ---
 
