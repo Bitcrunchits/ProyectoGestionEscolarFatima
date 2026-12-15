@@ -1,0 +1,232 @@
+# DER lógico del módulo de Computación
+
+El **legajo académico** reúne todas las matrículas y la trayectoria de un alumno en la institución. Cada **matrícula** lo vincula con una división de un ciclo lectivo. La **comisión** identifica una materia que se dicta en esa división. Por ejemplo, una matrícula en **1.1 · 2027** se usa en Computación y en las demás materias de 1.1. En cada materia cambian las clases, los registros de notas y los saberes que se consultan.
+
+En la pantalla del docente, el recorrido es **Mis materias → Curso y división → Nómina → Alumno**. La búsqueda por nombre o apellido se aplica dentro de la nómina.
+
+El modelo es lógico. Los nombres de entidades y las restricciones de abajo quedan como propuesta para la implementación. Los diagramas muestran las relaciones principales de cada módulo.
+
+## Alcance del piloto
+
+El piloto se concentra en **Computación por división y ciclo lectivo**. Incluye la nómina de alumnos, el libro de aula, la asistencia, las observaciones de comportamiento, la importación de notas y del programa inicial, la comparación con el programa ejecutado y los cuatro informes de trayectoria.
+
+La planilla incrustada sirve para revisar y conciliar las notas importadas. La gestión de actividades y sus resultados como módulo propio, las entregas y correcciones dentro de la plataforma y el editor avanzado de planillas quedan para una etapa posterior. En el piloto se pueden cargar notas de recuperatorios desde un archivo y usarlas como evidencia. El seguimiento de convivencia de esta etapa se centra en las observaciones por alumno.
+
+## 1. Legajo, matrículas y registros del alumno
+
+```mermaid
+erDiagram
+    direction TB
+    ALUMNO ||--o{ LEGAJO : "tiene"
+    INSTITUCION ||--o{ LEGAJO : "conserva"
+    LEGAJO ||--o{ MATRICULA : "reúne"
+    DIVISION ||--o{ MATRICULA : "reúne"
+    MATRICULA ||--o{ REGISTRO_NOTA : "recibe"
+    MATRICULA ||--o{ ASISTENCIA : "registra"
+    MATRICULA ||--o{ SEGUIMIENTO_SABER : "acredita"
+    MATRICULA ||--o{ OBSERVACION_CONVIVENCIA : "identifica"
+    COLUMNA_NOTA ||--o{ REGISTRO_NOTA : "ordena"
+    CLASE ||--o{ ASISTENCIA : "toma lista"
+    COMISION_SABER ||--o{ SEGUIMIENTO_SABER : "define el saber"
+```
+
+Se propone un legajo por **alumno + institución**, creado con la primera matriculación. Al pasar de año, la nueva matrícula se agrega al mismo legajo. Las fechas de vigencia de cada matrícula permiten consultar en qué división cursaba el alumno en una fecha determinada. Si cambia de división durante el año, se conservan ambos tramos.
+
+Cada resultado, asistencia, seguimiento y observación se vincula a la matrícula. La división determina el ciclo lectivo de esa matrícula. La API valida que la división de la matrícula pertenezca a la institución del legajo y que los registros, incluso los importados de Moodle, correspondan a una comisión de la misma división y ciclo lectivo. Se guarda un valor vigente por **matrícula + columna de nota** y una asistencia por **matrícula + clase**.
+
+### Consulta del legajo académico
+
+En **Administración → Legajos**, se busca al alumno por nombre o apellido. El legajo muestra el historial de matrículas agrupado por ciclo lectivo, con curso, división y turno. Al abrir un año, se consultan todas las calificaciones registradas de sus materias, asistencia, saberes y recuperatorios. La vista obtiene esos datos de las matrículas y sus registros académicos.
+
+El director, los vicedirectores, Secretaría y la Jefatura de Preceptoría pueden consultar los legajos académicos completos de su institución, incluidos los ciclos cerrados. El informe de rendimiento se calcula para un ciclo lectivo explícito. Las comparaciones muestran los resultados de cada ciclo por separado. Para un cambio de división dentro del mismo año, el informe reúne los tramos de ese ciclo y cuenta al alumno una sola vez en el total anual de estudiantes.
+
+## 2. Ciclo lectivo, cursos y materias
+
+```mermaid
+erDiagram
+    direction TB
+    INSTITUCION ||--o{ CICLO_LECTIVO : "abre"
+    CICLO_LECTIVO ||--o{ TURNO : "organiza"
+    TURNO ||--o{ CICLO_FORMATIVO : "agrupa"
+    CICLO_FORMATIVO ||--o{ CURSO : "contiene"
+    CURSO ||--o{ DIVISION : "se divide"
+    INSTITUCION ||--o{ AREA : "organiza"
+    AREA ||--o{ MATERIA : "agrupa"
+    MATERIA ||--o{ COMISION : "se dicta"
+    DIVISION ||--o{ COMISION : "cursa"
+    COMISION ||--o{ ASIGNACION_DOCENTE : "recibe"
+    USUARIO ||--o{ ASIGNACION_DOCENTE : "dicta"
+```
+
+`CURSO` representa el año de cursado, por ejemplo 1.º. Preceptoría vincula las materias con las divisiones, asigna a los docentes y registra las matrículas de los alumnos. Las asignaciones docentes alimentan la pantalla **Mis materias**. La comisión se identifica por **materia + división**.
+
+## 3. Horarios, libro de aula y asistencia
+
+La clase es una sesión del libro de aula para toda la comisión, por ejemplo, Computación de 1.1 en 2027. Se guarda una vez y se vincula con cada matrícula de la nómina a través de la asistencia individual. Por ejemplo, un mismo registro de clase puede tener 22 registros de asistencia, uno para cada matrícula.
+
+```mermaid
+erDiagram
+    direction TB
+    DIVISION ||--o{ BLOQUE_HORARIO : "ofrece"
+    BLOQUE_HORARIO ||--o{ ASIGNACION_HORARIA : "se asigna"
+    COMISION ||--o{ ASIGNACION_HORARIA : "ocupa"
+    COMISION ||--o{ CLASE : "registra"
+    CLASE ||--o{ ASISTENCIA : "toma lista"
+    MATRICULA ||--o{ ASISTENCIA : "identifica alumno"
+    ESTADO_ASISTENCIA ||--o{ ASISTENCIA : "clasifica"
+    DIVISION ||--o{ DIA_SIN_CLASE : "anota"
+```
+
+| Entidad | Datos principales |
+| --- | --- |
+| Bloque horario | Día de la semana, hora de inicio y duración configurable. |
+| Asignación horaria | Comisión que ocupa el bloque y fechas de vigencia propuestas para preservar los cambios del horario. |
+| Clase | Número, fecha, duración efectiva, unidad, tema, nombre de la actividad realizada, docente que firma y observaciones sobre temas y saberes. Cada entrada forma parte del libro de aula de la comisión. |
+| Día sin clase | Fecha y motivo asentados por Preceptoría. |
+| Asistencia | Estado por clase y matrícula. Cuando corresponde, motivo, medio y fecha de la justificación. |
+
+### Qué trae la clase y qué registra el docente
+
+| Momento | Comportamiento |
+| --- | --- |
+| Al abrir una clase | El libro trae materia, división y ciclo lectivo de la comisión. Asigna el siguiente número y propone la fecha, el horario y la duración según los bloques vigentes. Muestra las unidades y temas del programa que pueden seleccionarse y carga la nómina de matrículas activas de esa división en la fecha de clase. |
+| Al completar el libro | El docente selecciona la unidad y el tema, y escribe el nombre de la actividad realizada. Puede añadir qué dio, cómo trabajó y la duración efectiva. En Observaciones amplía los temas o saberes trabajados y lo que quedó pendiente. Firma con una tilde de confirmación junto a su nombre. El sistema guarda el usuario autenticado y la fecha de firma. En la misma sesión se registra la asistencia por clase y matrícula. |
+| Al registrar lo trabajado | El docente puede confirmar o editar las sugerencias de saberes que surgen de la unidad, el tema, la actividad y las observaciones. El nombre de la actividad es parte de la entrada del libro de aula. |
+
+La asistencia se guarda únicamente para matrículas vigentes de la misma división y ciclo lectivo de la clase. Queda pendiente definir la regla institucional de porcentajes.
+
+## 4. Importación de notas y planilla de conciliación
+
+Un flujo común acepta exportaciones de Moodle y planillas de cálculo de distintos orígenes. Para la primera versión se propone admitir **CSV, XLSX y ODS** con mapeo de columnas. El docente selecciona la comisión y confirma el ciclo lectivo. La vista previa permite elegir la hoja cuando corresponde, reconocer a los alumnos por un identificador confiable y confirmar qué significa cada columna. Las filas ambiguas quedan pendientes hasta que el docente las resuelva.
+
+```mermaid
+erDiagram
+    direction TB
+    COMISION ||--o{ LOTE_IMPORTACION_NOTAS : "recibe"
+    COMISION ||--o{ COLUMNA_NOTA : "define"
+    LOTE_IMPORTACION_NOTAS |o--o{ REGISTRO_NOTA : "documenta origen"
+    COLUMNA_NOTA ||--o{ REGISTRO_NOTA : "ordena"
+    MATRICULA ||--o{ REGISTRO_NOTA : "identifica alumno"
+```
+
+El lote conserva el origen, el archivo y la fecha. La **columna de nota** tiene un identificador estable y describe el encabezado, el tipo de dato y, cuando corresponde, la escala y el período. El **registro de nota** contiene el valor de origen para una matrícula y una columna, con el tipo identificado. Puede ser un número, una valoración textual, un estado de entrega o un valor ausente. Al reimportar se reutiliza la columna confirmada y se muestran las diferencias antes de aplicarlas. Cada corrección conserva una revisión del dato anterior. La planilla muestra el valor vigente por matrícula y columna.
+
+La **planilla incrustada** muestra un alumno por fila y los registros importados por columna. Permite revisar coincidencias, resolver discrepancias y abrir la ficha de un alumno. El sistema valida que cada matrícula corresponda a la misma división y ciclo lectivo que la comisión elegida.
+
+## 5. Programa proyectado y programa ejecutado
+
+Al inicio del año se importa la proyección del programa y se confirman sus unidades y temas en una vista previa. La versión inicial queda como referencia. El mismo programa puede compartirse entre divisiones. El avance y las clases se consultan por comisión.
+
+Durante el año, el docente firma las clases y registra el tema y lo trabajado. Al revisar un corte o el cierre anual, se genera el programa ejecutado desde las clases efectivamente realizadas y registradas. La comparación muestra **temas previstos trabajados, temas previstos pendientes y temas incorporados durante la cursada**, con enlaces a las clases correspondientes. La proyección queda disponible para comparar aunque se agreguen temas durante el año.
+
+## 6. Saberes trabajados y saberes nodales mínimos
+
+### Del tema planificado al saber trabajado
+
+```mermaid
+erDiagram
+    direction TB
+    MATERIA ||--o{ PROGRAMA_ANUAL : "define"
+    PROGRAMA_ANUAL |o--o{ COMISION : "se comparte"
+    PROGRAMA_ANUAL ||--o{ UNIDAD : "contiene"
+    UNIDAD ||--o{ TEMA : "desarrolla"
+    COMISION ||--o{ AVANCE_TEMA : "marca"
+    TEMA ||--o{ AVANCE_TEMA : "se trabaja"
+    CLASE ||--o{ CLASE_TEMA : "aborda"
+    TEMA ||--o{ CLASE_TEMA : "figura"
+```
+
+Los temas identifican contenidos del programa. La clase conserva qué se trabajó realmente. Por ejemplo, para el tema **Archivos y carpetas**, el docente puede registrar en la clase n.º 8 que el grupo practicó **crear carpetas, nombrar archivos y guardarlos en su ubicación correspondiente**. El registro de un saber trabajado describe esa práctica concreta.
+
+### Origen del saber nodal
+
+Se propone guardar cada saber trabajado con su clase de origen. Al revisar el período, el docente puede seleccionar registros de una o varias clases para formular un saber nodal o vincularlos con uno que ya esté definido. El catálogo distingue **Saberes** y **Saberes nodales mínimos**. Los nodales mínimos se identifican en el catálogo del programa y forman el núcleo requerido de acreditación. El mismo saber puede usarse en varias divisiones. Las referencias a lo efectivamente trabajado se conservan por comisión.
+
+```mermaid
+erDiagram
+    direction TB
+    CLASE ||--o{ SABER_TRABAJADO : "registra"
+    SABER_TRABAJADO ||--o{ ORIGEN_SABER : "aporta"
+    COMISION_SABER ||--o{ ORIGEN_SABER : "documenta origen"
+    SABER ||--o{ COMISION_SABER : "se aplica"
+```
+
+Cada referencia de origen vincula un saber trabajado con un saber nodal de la misma comisión. El docente puede, por ejemplo, reunir prácticas de las clases 8 y 9 para documentar **Organiza archivos en una estructura de carpetas y los recupera**.
+
+### Apropiación por alumno
+
+```mermaid
+erDiagram
+    direction TB
+    PROGRAMA_ANUAL ||--o{ BLOQUE_CONTENIDO : "agrupa"
+    BLOQUE_CONTENIDO ||--o{ SABER : "contiene"
+    COMISION ||--o{ COMISION_SABER : "confirma"
+    SABER ||--o{ COMISION_SABER : "se aplica"
+    COMISION_SABER ||--o{ SEGUIMIENTO_SABER : "se evalúa"
+    MATRICULA ||--o{ SEGUIMIENTO_SABER : "acredita"
+    SEGUIMIENTO_SABER ||--o{ EVIDENCIA_SABER : "documenta"
+    REGISTRO_NOTA |o--o{ EVIDENCIA_SABER : "respalda"
+    CLASE |o--o{ EVIDENCIA_SABER : "ubica observación"
+```
+
+Un bloque tiene un código como `CO1` o `CO2`. El seguimiento se identifica por **matrícula + saber de la comisión**. Una nota importada, incluido un recuperatorio, o una observación pedagógica individual anotada en clase puede servir de evidencia. Cada evidencia conserva la fecha, el resultado y su origen. La asistencia registra la presencia. La valoración del docente, respaldada por evidencia individual, determina la apropiación que se muestra en la trayectoria.
+
+## 7. Ficha del alumno e informes de trayectoria
+
+Desde **Mis materias → División → Planilla**, el docente abre la **ficha del alumno**. La ficha muestra, para su matrícula y materia, las notas de Moodle y de otras planillas, las clases y su asistencia, las observaciones de comportamiento según sus permisos, y los saberes vinculados a lo trabajado. El docente concilia las evidencias y registra su valoración.
+
+- **Saberes apropiados.** Etiquetas confirmadas por el docente con su evidencia.
+- **Saberes no apropiados.** Etiquetas de saberes evaluados que siguen pendientes de apropiación. Se pueden usar en los comentarios del informe.
+- **Sugerencias de saberes.** El desplegable trae etiquetas del catálogo y propuestas derivadas del libro de aula. El docente puede seleccionar, agregar o editar una propuesta, confirmar su clasificación y agregar un comentario. Los saberes todavía sin evaluación quedan **por revisar**.
+
+Los dos campos editables se ven como un campo de texto con etiquetas. Cada etiqueta apunta a un saber identificado. El mismo saber tiene un único estado vigente por matrícula y comisión. Al moverlo de No apropiados a Apropiados, se registra la fecha, el docente y la evidencia. La unión de ambos campos muestra los saberes evaluados. El subconjunto de **nodales mínimos** es la referencia propuesta para la acreditación. Los saberes se distinguen en pantalla con su tipo.
+
+### Los cuatro informes
+
+| Orden | Informe | Valor permitido | Comentarios |
+| --- | --- | --- | --- |
+| 1 | Primer informe conceptual | En curso, Bien, Muy bien u Óptimo. | Si está En curso, detalla los saberes adeudados. |
+| 2 | Nota parcial | Nota de 7 a 10 o En curso. | Detalla los saberes adeudados cuando los hay. |
+| 3 | Tercer informe conceptual | En curso, Bien, Muy bien u Óptimo. | Si está En curso, detalla los saberes adeudados. |
+| 4 | Cierre de trayectoria anual | Nota de 7 a 10 o En curso. | Incluye comentarios del cierre y los saberes adeudados cuando los hay. |
+
+Las notas importadas conservan su escala y valor, incluidos los números menores que 7. En un informe numérico, una valoración inferior a 7 se expresa como **En curso**. Se propone que el docente pueda asignar una nota de 7 a 10 cuando todos los nodales mínimos exigidos estén confirmados como apropiados. En la Nota parcial se toman los mínimos vigentes en ese corte y en el cierre los mínimos anuales. Cuando hay un mínimo adeudado, corresponde **En curso**. Si quedan mínimos por revisar, el informe queda pendiente de confirmación docente. El docente elige la nota a partir de las evidencias y puede editar el texto sugerido con los saberes adeudados.
+
+```mermaid
+erDiagram
+    direction TB
+    CICLO_LECTIVO ||--o{ CORTE_INFORME : "define"
+    CORTE_INFORME ||--o{ INFORME_TRAYECTORIA : "organiza"
+    COMISION ||--o{ INFORME_TRAYECTORIA : "identifica materia"
+    MATRICULA ||--o{ INFORME_TRAYECTORIA : "identifica alumno"
+    INFORME_TRAYECTORIA ||--o{ INFORME_SABER : "conserva"
+    SEGUIMIENTO_SABER ||--o{ INFORME_SABER : "aporta valoración"
+```
+
+La relación **SABER_REQUERIDO_CORTE** guarda qué nodales mínimos de la comisión se exigen en cada corte numérico. El **historial de seguimiento** vincula cada cambio de estado con el saber del alumno, su fecha y su evidencia.
+
+Hay un informe por **matrícula + comisión + corte**. Guarda el tipo de informe, estado, valoración o nota, comentarios, docente y fecha de cierre. Al publicar, conserva las etiquetas y su estado en ese momento. Si un saber mejora después, el seguimiento vigente se actualiza y el próximo informe puede reflejar el cambio. Los cortes anteriores conservan lo publicado.
+
+## 8. Observaciones de comportamiento y evolución de Convivencia
+
+```mermaid
+erDiagram
+    direction TB
+    MATRICULA ||--o{ OBSERVACION_CONVIVENCIA : "identifica"
+    COMISION ||--o{ OBSERVACION_CONVIVENCIA : "contextualiza"
+    CLASE |o--o{ OBSERVACION_CONVIVENCIA : "ubica"
+    OBSERVACION_CONVIVENCIA ||--o{ SOLICITUD_SANCION : "origina"
+    MATRICULA ||--o{ DERIVACION : "identifica"
+    OBSERVACION_CONVIVENCIA |o--o{ DERIVACION : "respalda"
+    OBSERVACION_CONVIVENCIA ||--o{ COMUNICACION_OBSERVACION : "se incluye"
+    COMUNICACION ||--o{ COMUNICACION_OBSERVACION : "agrupa"
+```
+
+En el piloto, cada observación de comportamiento se registra por matrícula y comisión y puede vincularse a una clase. Conserva autor, hecho e intervención. La ficha muestra las observaciones según los permisos definidos. Los demás vínculos del diagrama forman parte de la evolución del módulo. Las solicitudes de sanción guardan estado, fecha y resolución. Las comunicaciones pueden agrupar observaciones en un resumen para Preceptoría. Los avisos a familias son individuales y guardan canal, fecha y responsable. Las derivaciones al equipo técnico quedan asociadas al alumno mediante su matrícula y pueden originarse en una observación.
+
+El acceso se filtra por rol, asignación docente, división de Preceptoría o área, según el registro. Queda pendiente detallar la matriz de permisos y las plantillas de los informes.
+
+## Documentos de referencia
+
+- [Diseño funcional del módulo de Computación](https://chatgpt.com/library?file_id=libfile_e859727731948191bc16349c0fb43721&account_id=personal)
+- [Estructura organizativa confirmada](https://chatgpt.com/library?file_id=libfile_6116be222b94819180896826c2674dc9&account_id=personal)

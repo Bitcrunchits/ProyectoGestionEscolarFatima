@@ -1,0 +1,23 @@
+# Source archive already extracted into doc_source/
+Documentos_Proyecto_Computacion.zip
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Test and coverage output
+coverage/
+
+# Environment files
+.env
+.env.*
+*.local
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
