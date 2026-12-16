@@ -1,0 +1,92 @@
+# Piloto íntegro en Docker (ADR 0013). Desarrollo: la API y la web corren
+# en el host (bun run dev) y este archivo provee Postgres + Redis + Caddy.
+# El stack completo en contenedores (api, web, worker) se activa para el piloto.
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: fatima-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fatima}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fatima_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-fatima}
+    ports:
+      - '${POSTGRES_HOST_PORT:-5434}:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-fatima} -d ${POSTGRES_DB:-fatima}']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: fatima-redis
+    ports:
+      - '${REDIS_HOST_PORT:-6380}:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Reverse proxy con TLS interno (ADR 0015): termina HTTPS hacia la API y la web.
+  # En modo dev se puede omitir (docker compose up postgres redis).
+  caddy:
+    image: caddy:2-alpine
+    container_name: fatima-caddy
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_started
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: fatima-api
+    environment:
+      NODE_ENV: pilot
+      API_PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-fatima}:${POSTGRES_PASSWORD:-fatima_dev}@postgres:5432/${POSTGRES_DB:-fatima}
+      REDIS_URL: redis://redis:6379
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'bun', '-e', 'const r = await fetch("http://localhost:3000/api/v1/health"); process.exit(r.ok ? 0 : 1)']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: fatima-web
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  caddydata:
+  caddyconfig:

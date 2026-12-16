@@ -1,0 +1,26 @@
+# Caddy — reverse proxy del piloto (ADR 0013/0015).
+# TLS interno (CA de Caddy) para poder usar cookies Secure en la red de la escuela.
+# Los certificados internos exigen confiar en la CA de Caddy desde los navegadores
+# de la institución (se exporta desde caddydata:/data en la puesta en marcha).
+
+# Todo por HTTPS interno.
+{
+	default_sni fatima.local
+}
+
+# API: proxy a la API NestJS.
+api.fatima.local {
+	tls internal
+	reverse_proxy api:3000
+}
+
+# Web: proxy al servidor estático.
+fatima.local {
+	tls internal
+	reverse_proxy web:80
+}
+
+# HTTP simple hacia HTTPS.
+http://fatima.local, http://api.fatima.local {
+	redir https://{host}{url} permanent
+}
