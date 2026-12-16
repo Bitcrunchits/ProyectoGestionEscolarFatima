@@ -21,3 +21,4 @@ Schema físico del modelo de datos consolidado, migración versionada y siembra 
 ## Log
 
 - L1 (16/12/2026): Usuario: "bien sigamos entonces" — se retoma el plan acordado: siguiente feature schema Drizzle + migración 0001 + seed (acordado al cerrar el scaffold).
+- L2 (16/12/2026): Implementado por worker; verificado por coordinador. T1-T3 completos (commits c86f70c schema+config, 861dcdd migración+seed+env, 526fd81 spec). Evidencia: 52 tablas en public, down+up verificado, seed idempotente (2 corridas, conteos 1/1/6), 11 invarianzas como unicidades (parciales/compuestas), enums coherentes con roles compartidos, typecheck EXIT=0. Notas: invarianza 8 parcialmente en base (temporal queda a servicio); seeds por env SUPER_ADMIN_* con password temporal + cambio forzado.
