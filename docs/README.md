@@ -74,6 +74,7 @@ api, architecture/deployment, architecture/nfr): no hay código que las sostenga
 | [0010](adr/0010-master-data-entry-crud.md) | accepted | Datos maestros por pantallas CRUD administrativas (Administrador y Preceptoría); sin CSV, importación ni seed para datos maestros en el piloto. |
 | [0011](adr/0011-shared-annual-program.md) | accepted | Programa anual compartido por materia + año entre divisiones, con casillas de avance por división; supera la frase del DER §5 (el DER no se edita). |
 | [0012](adr/0012-reports-output-phases.md) | accepted | Informes y planillas de cierre en tres fases: pantalla imprimible con CSS de impresión, XLSX de cierre y PDF en servidor cuando se valide el modelo de planilla de la institución. |
+| [0013](adr/0013-pilot-docker-compose-deployment.md) | accepted | Despliegue del piloto con Docker Compose (API, web, PostgreSQL y backups offsite diarios); la migración a producción se formalizará en un ADR propio cuando el piloto esté validado. |
 
 ## Open questions agrupadas por owner
 
