@@ -10,7 +10,7 @@ sources:
   - docs/adr/0009-pilot-minimal-roles.md
   - docs/adr/0010-master-data-entry-crud.md
   - docs/adr/0011-shared-annual-program.md
-verified: 5a6b911
+verified: 7e8aa34
 status: draft
 ---
 
@@ -80,13 +80,15 @@ erDiagram
 erDiagram
     USUARIO ||--o{ ASIGNACION_DOCENTE : "dicta"
     COMISION ||--o{ ASIGNACION_DOCENTE : "recibe"
-    USUARIO ||--o{ SESION : "inicia"
+    USUARIO ||--o{ REFRESH_TOKEN : "renueva"
+    USUARIO ||--o{ AUDIT_LOG : "actua"
 ```
 
 | Entidad | Campos principales | Notas |
 | --- | --- | --- |
-| USUARIO | email (único, credencial de acceso), nombre, apellido, rol, activo | Roles del piloto: Docente, Preceptoría, Administrador (ADR 0009). El **super administrador** se siembra al arrancar y da de alta todas las cuentas; no hay auto-registro (decisión del usuario, 15/12/2026; ADR 0006). `> Inferred:` email como nombre de usuario. Recuperación de acceso: TBD (owner: backend) |
-| SESION | usuario_id, token_hash, expira_en | Nueva entidad, no existe en el DER: sostiene la autenticación por sesión en DB con cookie `httpOnly` (ADR 0006). `> Inferred:` atributos de expiración/renovación y CSRF — TBD (owner: backend) |
+| USUARIO | dni (único en el sistema, clave de acceso), email (secundario, canal de recuperación), nombre, apellido, rol, activo, version_credenciales | Roles del piloto: Docente, Preceptoría, Administrador (ADR 0009). El **super administrador** se siembra al arrancar y da de alta todas las cuentas; no hay auto-registro (decisión del usuario; ADR 0006, 0016). El DNI vincula a su legajo cuando corresponde. Recuperación de acceso: reset por super administrador; autorecuperación por correo en etapa siguiente (ADR 0016) |
+| REFRESH_TOKEN | usuario_id, token_hash, expira_en, revocado_en | Nueva entidad, no existe en el DER: refresh revocable hasheado en la base (ADR 0016, supera la sesión pura del ADR 0006). Rotación en cada renovación; cambio de contraseña o baja revoca los activos |
+| AUDIT_LOG | autor_id, accion, recurso, recurso_id, fecha, detalle (JSONB) | Trazabilidad de eventos de dominio: cuentas (alta/baja/reset), correcciones de asistencia, publicación de informes, acciones del super administrador (ADR 0016) |
 | ASIGNACION_DOCENTE | usuario_id, comision_id, vigencia | Alimenta «Mis materias» (DER §2); asigna Preceptoría (Estructura v9) |
 
 ### Horarios, clases y libro de aula

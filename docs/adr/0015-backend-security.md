@@ -6,7 +6,7 @@ sources:
   - docs/adr/0009-pilot-minimal-roles.md
   - docs/adr/0013-pilot-docker-compose-deployment.md
   - docs/adr/0014-api-backend-conventions.md
-verified: 36e8fde
+verified: 7e8aa34
 status: draft
 ---
 

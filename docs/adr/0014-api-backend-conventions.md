@@ -6,7 +6,7 @@ sources:
   - docs/adr/0004-postgresql-drizzle-persistence.md
   - docs/adr/0006-auth-cookie-session.md
   - docs/adr/0009-pilot-minimal-roles.md
-verified: 88c28d2
+verified: 7e8aa34
 status: draft
 ---
 

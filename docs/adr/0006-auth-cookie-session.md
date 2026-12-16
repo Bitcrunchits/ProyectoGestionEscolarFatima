@@ -10,7 +10,7 @@ status: draft
 
 # 0006. Autenticación por sesión de servidor en cookie httpOnly
 
-- **Status:** accepted
+- **Status:** accepted — parcialmente **superado** por [ADR 0016](0016-dni-jwt-refresh-bullmq.md) (la sesión pasa a JWT de acceso + refresh revocable; login por DNI). La cookie httpOnly, la revocación y el resto de las consecuencias siguen vigentes vía el refresh en base.
 - **Date:** 2026-12-15
 - **Deciders:** coordinador de arquitectura, con el usuario informado (segunda ronda de decisiones, 2026-12-15); equipo todavía no constituido
 - **Affects:** módulo `auth` de `apps/api` y contenedor PostgreSQL; todas las pantallas autenticadas

@@ -77,6 +77,7 @@ api, architecture/deployment, architecture/nfr): no hay código que las sostenga
 | [0013](adr/0013-pilot-docker-compose-deployment.md) | accepted | Despliegue del piloto con Docker Compose (API, web, PostgreSQL y backups offsite diarios); la migración a producción se formalizará en un ADR propio cuando el piloto esté validado. |
 | [0014](adr/0014-api-backend-conventions.md) | accepted | Convenciones de API: versionado por URL /api/v1, REST plural, camelCase, zod, errores RFC 9457, paginación offset con meta, Scalar solo en dev, cliente tipado generado. |
 | [0015](adr/0015-backend-security.md) | accepted | Seguridad del backend: sesión hasheada con cookie httpOnly/Secure/SameSite, bcryptjs con cambio forzado al primer login, CSRF en tres capas, throttler de login, guards por rol y recurso, Caddy con HTTPS interno desde el piloto, backups cifrados. |
+| [0016](adr/0016-dni-jwt-refresh-bullmq.md) | accepted | Identidad y sesión: login por DNI único (email como recuperación), JWT de acceso 2 h + refresh revocable hasheado en base, Passport, alerta de vencimiento; BullMQ + Redis para jobs (importaciones, XLSX/PDF, correo futuro); AUDIT_LOG de trazabilidad. Supera parcialmente al ADR 0006. |
 
 ## Open questions agrupadas por owner
 
