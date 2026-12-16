@@ -75,6 +75,7 @@ api, architecture/deployment, architecture/nfr): no hay código que las sostenga
 | [0011](adr/0011-shared-annual-program.md) | accepted | Programa anual compartido por materia + año entre divisiones, con casillas de avance por división; supera la frase del DER §5 (el DER no se edita). |
 | [0012](adr/0012-reports-output-phases.md) | accepted | Informes y planillas de cierre en tres fases: pantalla imprimible con CSS de impresión, XLSX de cierre y PDF en servidor cuando se valide el modelo de planilla de la institución. |
 | [0013](adr/0013-pilot-docker-compose-deployment.md) | accepted | Despliegue del piloto con Docker Compose (API, web, PostgreSQL y backups offsite diarios); la migración a producción se formalizará en un ADR propio cuando el piloto esté validado. |
+| [0014](adr/0014-api-backend-conventions.md) | accepted | Convenciones de API: versionado por URL /api/v1, REST plural, camelCase, zod, errores RFC 9457, paginación offset con meta, Scalar solo en dev, cliente tipado generado. |
 
 ## Open questions agrupadas por owner
 
@@ -113,6 +114,13 @@ api, architecture/deployment, architecture/nfr): no hay código que las sostenga
 | Equipo de desarrollo | Estrategia de pruebas (unitarias, integración contra PostgreSQL, end-to-end de matriz e importación) | [c4-containers](architecture/c4-containers.md) |
 | Equipo de desarrollo e infraestructura | CI: tareas y orden por aplicación en el monorepo | [c4-containers](architecture/c4-containers.md), [ADR 0001](adr/0001-monorepo-bun-workspaces.md) |
 | Equipo de desarrollo | Herramienta y comando de generación del cliente tipado desde OpenAPI | [c4-containers](architecture/c4-containers.md), [ADR 0003](adr/0003-nestjs-modular-monolith-on-bun.md) |
+
+## Convenciones de repositorio (Git)
+
+- **Mensajes:** Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`), en español neutral o inglés, con cuerpo cuando el cambio lo merece.
+- **Ramas:** cortas y temáticas — `feat/asistencia`, `fix/importacion-moodle`, `chore/setup-monorepo` — merge a `main` cuando la verificación pasa.
+- **Tamaño:** commits en unidades revisables (~400 líneas cambiadas); pruebas y documentación junto al código que describen.
+- **Versiones:** tags `v*` semver cuando se corta una entrega del piloto.
 
 ## Cómo se mantiene actualizada
 
