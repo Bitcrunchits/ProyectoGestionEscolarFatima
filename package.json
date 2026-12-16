@@ -1,0 +1,18 @@
+{
+  "name": "gestion-escolar-fatima",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:api": "bun --cwd apps/api dev",
+    "dev:web": "bun --cwd apps/web dev",
+    "build": "bun run --cwd apps/api build && bun run --cwd apps/web build",
+    "typecheck": "bun run --cwd apps/api typecheck; bun run --cwd apps/web typecheck; bun run --cwd packages/shared typecheck"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}
