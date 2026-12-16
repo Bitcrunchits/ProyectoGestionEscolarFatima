@@ -76,6 +76,7 @@ api, architecture/deployment, architecture/nfr): no hay código que las sostenga
 | [0012](adr/0012-reports-output-phases.md) | accepted | Informes y planillas de cierre en tres fases: pantalla imprimible con CSS de impresión, XLSX de cierre y PDF en servidor cuando se valide el modelo de planilla de la institución. |
 | [0013](adr/0013-pilot-docker-compose-deployment.md) | accepted | Despliegue del piloto con Docker Compose (API, web, PostgreSQL y backups offsite diarios); la migración a producción se formalizará en un ADR propio cuando el piloto esté validado. |
 | [0014](adr/0014-api-backend-conventions.md) | accepted | Convenciones de API: versionado por URL /api/v1, REST plural, camelCase, zod, errores RFC 9457, paginación offset con meta, Scalar solo en dev, cliente tipado generado. |
+| [0015](adr/0015-backend-security.md) | accepted | Seguridad del backend: sesión hasheada con cookie httpOnly/Secure/SameSite, bcryptjs con cambio forzado al primer login, CSRF en tres capas, throttler de login, guards por rol y recurso, Caddy con HTTPS interno desde el piloto, backups cifrados. |
 
 ## Open questions agrupadas por owner
 
