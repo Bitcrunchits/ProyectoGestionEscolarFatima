@@ -1,0 +1,58 @@
+import 'reflect-metadata';
+import { ValidationPipe } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { apiReference } from '@scalar/nestjs-api-reference';
+import helmet from 'helmet';
+import { Logger } from 'nestjs-pino';
+import { AppRootModule } from './app-root.module';
+import { ProblemDetailsFilter } from './common/problem-details.filter';
+import { loadEnv } from './config/env';
+
+async function bootstrap(): Promise<void> {
+  const env = loadEnv(process.env);
+
+  const app = await NestFactory.create(AppRootModule, { bufferLogs: true });
+
+  // Logs estructurados con request-id (ADR 0014/0016).
+  app.useLogger(app.get(Logger));
+
+  app.use(helmet());
+
+  // CORS con lista explícita de origen (ADR 0015); nunca comodín con credenciales.
+  app.enableCors({
+    origin: [env.WEB_ORIGIN],
+    credentials: true,
+  });
+
+  // Prefijo global de versionado por URL (ADR 0014).
+  app.setGlobalPrefix('api/v1');
+
+  app.useGlobalFilters(app.get(ProblemDetailsFilter));
+
+  // OpenAPI es la fuente de verdad; Scalar se monta solo en dev (ADR 0014).
+  const config = new DocumentBuilder()
+    .setTitle('Gestión Escolar Fátima — API')
+    .setDescription(
+      'API del piloto de gestión escolar (módulo de Computación). Autenticación por DNI con JWT de acceso y refresh revocable (ADR 0016).',
+    )
+    .setVersion('0.1.0')
+    .addTag('Health')
+    .build();
+  const document = SwaggerModule.createDocument(app, config);
+  if (env.NODE_ENV === 'development') {
+    app.use(
+      '/docs',
+      apiReference({
+        openapiDocument: document,
+        title: 'Gestión Escolar Fátima — API',
+      }),
+    );
+  }
+
+  await app.listen(env.API_PORT);
+  const logger = app.get(Logger);
+  logger.log(`API escuchando en :${String(env.API_PORT)} (env: ${env.NODE_ENV})`);
+}
+
+void bootstrap();
