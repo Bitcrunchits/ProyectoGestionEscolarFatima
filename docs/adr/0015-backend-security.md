@@ -2,11 +2,8 @@
 title: Seguridad del backend del piloto
 owner: TBD
 sources:
-  - docs/adr/0006-auth-cookie-session.md
-  - docs/adr/0009-pilot-minimal-roles.md
-  - docs/adr/0013-pilot-docker-compose-deployment.md
-  - docs/adr/0014-api-backend-conventions.md
-verified: 7e8aa34
+  - DER_Computacion.md
+verified: 3946c7a
 status: draft
 ---
 

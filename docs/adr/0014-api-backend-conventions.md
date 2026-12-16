@@ -2,11 +2,8 @@
 title: Convenciones de API y backend del piloto
 owner: TBD
 sources:
-  - docs/adr/0003-nestjs-modular-monolith-on-bun.md
-  - docs/adr/0004-postgresql-drizzle-persistence.md
-  - docs/adr/0006-auth-cookie-session.md
-  - docs/adr/0009-pilot-minimal-roles.md
-verified: 7e8aa34
+  - DER_Computacion.md
+verified: 3946c7a
 status: draft
 ---
 

@@ -2,10 +2,8 @@
 title: Identidad y sesión — DNI como clave, JWT con refresh y BullMQ
 owner: TBD
 sources:
-  - docs/adr/0006-auth-cookie-session.md
-  - docs/adr/0015-backend-security.md
-  - docs/adr/0014-api-backend-conventions.md
-verified: 0d57899
+  - DER_Computacion.md
+verified: 3946c7a
 status: draft
 ---
 

@@ -4,13 +4,12 @@ owner: TBD
 sources:
   - DER_Computacion.md
   - docs/adr/0004-postgresql-drizzle-persistence.md
-  - docs/adr/0006-auth-cookie-session.md
   - docs/adr/0007-attendance-states-seed.md
   - docs/adr/0008-preceptoria-attendance-correction-window.md
   - docs/adr/0009-pilot-minimal-roles.md
   - docs/adr/0010-master-data-entry-crud.md
   - docs/adr/0011-shared-annual-program.md
-verified: 7e8aa34
+verified: e82fcfb
 status: draft
 ---
 
