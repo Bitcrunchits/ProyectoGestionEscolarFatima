@@ -60,20 +60,19 @@ export const asignacionHoraria = pgTable(
       t.comisionId,
       t.vigenciaDesde,
     ),
-    // Invariante 8 (base): el bloque de la asignación pertenece a la división
-    // declarada (FK compuesta a bloque_horario(id, división)). La coincidencia
-    // división del bloque == división de la comisión se valida en servicio,
-    // porque PostgreSQL no permite mezclar tablas destino en una sola FK.
+    // Invariante 8 (base): bloque y comisión comparten la división declarada.
+    // Ambas FKs compuestas pasan por la misma columna division_id, así que la
+    // igualdad división(bloque) == división(comisión) queda garantizada en la
+    // base sin mezclar tablas destino (prohibido en PostgreSQL).
     foreignKey({
       name: 'asignacion_horaria_bloque_division_fk',
       columns: [t.bloqueHorarioId, t.divisionId],
       foreignColumns: [bloqueHorario.id, bloqueHorario.divisionId],
     }).onDelete('restrict'),
-    // FK simple de comisión: existencia garantizada en la base.
     foreignKey({
-      name: 'asignacion_horaria_comision_fk',
-      columns: [t.comisionId],
-      foreignColumns: [comision.id],
+      name: 'asignacion_horaria_comision_division_fk',
+      columns: [t.comisionId, t.divisionId],
+      foreignColumns: [comision.id, comision.divisionId],
     }).onDelete('restrict'),
     check(
       'asignacion_horaria_vigencia_check',
