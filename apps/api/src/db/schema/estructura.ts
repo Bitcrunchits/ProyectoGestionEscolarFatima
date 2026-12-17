@@ -9,11 +9,12 @@ import {
 } from 'drizzle-orm/pg-core';
 import { timestamps } from './common';
 
-// INSTITUCION: una sola fila (ADR 0005). La PK + CHECK garantizan la unicidad.
+// INSTITUCION: una sola fila (ADR 0005). PK fija en 1 (sin secuencia de
+// identity: las secuencias no retroceden con rollback y romperían el CHECK).
 export const institucion = pgTable(
   'institucion',
   {
-    id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
+    id: integer('id').primaryKey(),
     nombre: text('nombre').notNull(),
     direccion: text('direccion'),
     telefono: text('telefono'),

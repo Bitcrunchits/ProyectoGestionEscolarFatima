@@ -32,6 +32,7 @@ export const bloqueHorario = pgTable(
     ...timestamps(),
   },
   (t) => [
+    unique('bloque_horario_id_division_uq').on(t.id, t.divisionId),
     unique('bloque_horario_division_dia_hora_uq').on(t.divisionId, t.diaSemana, t.horaInicio),
     check('bloque_horario_dia_semana_check', sql`${t.diaSemana} between 1 and 7`),
     check('bloque_horario_duracion_check', sql`${t.duracionMinutos} > 0`),
@@ -45,9 +46,10 @@ export const asignacionHoraria = pgTable(
     bloqueHorarioId: integer('bloque_horario_id')
       .notNull()
       .references(() => bloqueHorario.id, { onDelete: 'restrict' }),
-    comisionId: integer('comision_id')
-      .notNull()
-      .references(() => comision.id, { onDelete: 'restrict' }),
+    comisionId: integer('comision_id').notNull(),
+    // division_id replica la división del bloque horario para que la FK
+    // compuesta verifique que la comisión es de la misma división (inv. 8).
+    divisionId: integer('division_id').notNull(),
     vigenciaDesde: date('vigencia_desde').notNull(),
     vigenciaHasta: date('vigencia_hasta'),
     ...timestamps(),
@@ -58,6 +60,13 @@ export const asignacionHoraria = pgTable(
       t.comisionId,
       t.vigenciaDesde,
     ),
+    // Invariante 8 (base): el bloque de la asignación es de la división de la
+    // comisión; el bloque horario ya garantiza su división con FK restrict.
+    foreignKey({
+      name: 'asignacion_horaria_bloque_comision_division_fk',
+      columns: [t.bloqueHorarioId, t.divisionId, t.comisionId],
+      foreignColumns: [bloqueHorario.id, bloqueHorario.divisionId, comision.id],
+    }).onDelete('restrict'),
     check(
       'asignacion_horaria_vigencia_check',
       sql`${t.vigenciaHasta} is null or ${t.vigenciaHasta} >= ${t.vigenciaDesde}`,
