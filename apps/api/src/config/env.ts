@@ -13,13 +13,13 @@ export const envSchema = z.object({
     .string()
     .min(1, 'DATABASE_URL es requerido para iniciar la API'),
   REDIS_URL: z.string().url().default('redis://localhost:6379'),
-  // Super administrador sembrado (ADR 0016). La contraseña por defecto es
-  // temporal y obliga cambio al primer login; el seed nunca la imprime.
+  // Super administrador sembrado (ADR 0016). La contraseña NO tiene default:
+  // se exige por entorno para que ningún secreto conocido viva en el código
+  // (ADR 0015); el seed nunca la imprime y obliga cambio al primer login.
   SUPER_ADMIN_DNI: z.string().min(1).default('1'),
   SUPER_ADMIN_PASSWORD: z
     .string()
-    .min(10, 'SUPER_ADMIN_PASSWORD debe tener al menos 10 caracteres (ADR 0015)')
-    .default('cambiar-esta-contrasena'),
+    .min(10, 'SUPER_ADMIN_PASSWORD debe tener al menos 10 caracteres (ADR 0015)'),
 });
 
 export type Env = z.infer<typeof envSchema>;
