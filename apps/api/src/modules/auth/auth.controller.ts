@@ -18,8 +18,9 @@ import { AuthService, type UsuarioRow } from './auth.service';
 import { Public } from './decorators/public.decorator';
 import type { UsuarioAutenticado } from './auth.constants';
 
-// ADR 0015: validación zod en todo DTO.
-const loginSchema = z.object({
+// ADR 0015: validación zod en todo DTO. Exportada: la valida el
+// LocalStrategy ANTES de tocar credenciales (R3-LOGIN-DTO-BYPASS).
+export const loginSchema = z.object({
   dni: z.string().min(1, 'dni es requerido'),
   password: z.string().min(1, 'password es requerido'),
 });
@@ -46,17 +47,10 @@ export class AuthController {
   @HttpCode(200)
   @Post('login')
   login(
-    @Body() body: unknown,
     @Req() req: Request & { user?: unknown },
     @Res({ passthrough: true }) res: Response,
   ) {
-    const parsed = loginSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new BadRequestException(
-        parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
-      );
-    }
-    // El LocalStrategy ya validó credenciales; req.user es la fila de usuario.
+    // El LocalStrategy ya validó el DTO y las credenciales; req.user es la fila.
     return this.authService.login(req.user as UsuarioRow, res);
   }
 
