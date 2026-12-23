@@ -8,6 +8,9 @@ import { EnvModule } from './config/env.module';
 import { DbModule } from './db/db.module';
 import { HealthModule } from './modules/health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { EstructuraModule } from './modules/estructura/estructura.module';
+import { LegajoModule } from './modules/legajo/legajo.module';
+import { CursoModule } from './modules/curso/curso.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { RolesGuard } from './modules/auth/guards/roles.guard';
 import { OriginGuard } from './modules/auth/guards/origin.guard';
@@ -36,6 +39,9 @@ import { OriginGuard } from './modules/auth/guards/origin.guard';
     DbModule,
     HealthModule,
     AuthModule,
+    EstructuraModule,
+    LegajoModule,
+    CursoModule,
   ],
   providers: [
     ProblemDetailsFilter,

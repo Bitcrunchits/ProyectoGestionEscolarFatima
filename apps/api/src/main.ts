@@ -45,6 +45,9 @@ async function bootstrap(): Promise<void> {
     )
     .setVersion('0.1.0')
     .addTag('Health')
+    .addTag('Estructura')
+    .addTag('Legajos')
+    .addTag('Curso')
     .build();
   const document = SwaggerModule.createDocument(app, config);
   if (env.NODE_ENV === 'development') {
