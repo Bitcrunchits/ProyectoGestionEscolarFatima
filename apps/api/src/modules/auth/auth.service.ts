@@ -109,40 +109,52 @@ export class AuthService {
       throw new UnauthorizedException('Sesión no encontrada');
     }
     const tokenHash = this.hashRefresh(presented);
-    const [row] = await this.db
-      .select()
-      .from(refreshToken)
-      .where(eq(refreshToken.tokenHash, tokenHash))
-      .limit(1);
     const now = new Date();
-    if (!row || row.revocadoEn !== null || row.expiraEn <= now) {
-      throw new UnauthorizedException('Refresh inválido o expirado');
-    }
-    const [user] = await this.db
-      .select()
-      .from(usuario)
-      .where(eq(usuario.id, row.usuarioId))
-      .limit(1);
-    if (!user || !user.activo) {
-      throw new UnauthorizedException('Sesión inválida');
-    }
-    // Rotación (ADR 0016): revocar la fila usada + insertar la nueva en
-    // una misma transacción, con el hash del token que viaja al cliente.
-    const nuevoRaw = randomBytes(REFRESH_BYTES).toString('hex');
-    await this.db.transaction(async (tx) => {
-      await tx
+    // Rotación (ADR 0016): la revocación es ATÓMICA y condicional — solo gana
+    // la primera petición; un refresh concurrente con el mismo token ve 0
+    // filas afectadas y se rechaza como replay (riesgo item 4, concurrencia).
+    const rotacion = await this.db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(refreshToken)
+        .where(eq(refreshToken.tokenHash, tokenHash))
+        .limit(1);
+      if (!current || current.revocadoEn !== null || current.expiraEn <= now) {
+        throw new UnauthorizedException('Refresh inválido o expirado');
+      }
+      const revocadas = await tx
         .update(refreshToken)
         .set({ revocadoEn: now })
-        .where(eq(refreshToken.id, row.id));
+        .where(
+          and(
+            eq(refreshToken.id, current.id),
+            isNull(refreshToken.revocadoEn),
+          ),
+        )
+        .returning({ id: refreshToken.id });
+      if (revocadas.length === 0) {
+        // Otra petición rotó primero: este token ya no es válido.
+        throw new UnauthorizedException('Refresh inválido o expirado');
+      }
+      const [user] = await tx
+        .select()
+        .from(usuario)
+        .where(eq(usuario.id, current.usuarioId))
+        .limit(1);
+      if (!user || !user.activo) {
+        throw new UnauthorizedException('Sesión inválida');
+      }
+      const nuevoRaw = randomBytes(REFRESH_BYTES).toString('hex');
       await tx.insert(refreshToken).values({
         usuarioId: user.id,
         tokenHash: this.hashRefresh(nuevoRaw),
         expiraEn: new Date(Date.now() + ttlToMs(this.env.JWT_REFRESH_TTL)),
       });
+      return { user, nuevoRaw };
     });
-    const access = this.emitirAccess(user);
-    this.setCookies(res, access, nuevoRaw);
-    return { usuario: respuestaUsuario(user) };
+    const access = this.emitirAccess(rotacion.user);
+    this.setCookies(res, access, rotacion.nuevoRaw);
+    return { usuario: respuestaUsuario(rotacion.user) };
   }
 
   /** S2: revoca el refresh presentado (si hay) y limpia ambas cookies. */
