@@ -1,8 +1,16 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import { ProblemDetailsFilter } from './common/problem-details.filter';
+import { EnvModule } from './config/env.module';
+import { DbModule } from './db/db.module';
 import { HealthModule } from './modules/health/health.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
+import { RolesGuard } from './modules/auth/guards/roles.guard';
+import { OriginGuard } from './modules/auth/guards/origin.guard';
 
 /**
  * Raíz de la API: monolito modular (ADR 0003). Los módulos de dominio
@@ -21,9 +29,24 @@ import { HealthModule } from './modules/health/health.module';
         autoLogging: true,
       },
     }),
+    // Throttle moderado global 100/min por IP (ADR 0015); el login ajusta
+    // su propio límite estricto 5/min con @Throttle (S5).
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
+    EnvModule,
+    DbModule,
     HealthModule,
+    AuthModule,
   ],
-  providers: [ProblemDetailsFilter],
+  providers: [
+    ProblemDetailsFilter,
+    // Orden de guards globales: throttler → JWT → roles → origen.
+    // Así 429 (abuso) y 401 (sin sesión) tienen precedencia sobre 403,
+    // y la validación de Origin corre después de autenticar/autorizar (S5).
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_GUARD, useClass: OriginGuard },
+  ],
 })
 export class AppRootModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

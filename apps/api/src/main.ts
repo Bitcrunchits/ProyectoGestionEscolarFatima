@@ -3,6 +3,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { apiReference } from '@scalar/nestjs-api-reference';
+import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { AppRootModule } from './app-root.module';
@@ -19,6 +20,10 @@ async function bootstrap(): Promise<void> {
 
   app.use(helmet());
 
+  // Cookies httpOnly de sesión (ADR 0016): sin cookie-parser la API no puede
+  // leer fatima-access / fatima-refresh.
+  app.use(cookieParser());
+
   // CORS con lista explícita de origen (ADR 0015); nunca comodín con credenciales.
   app.enableCors({
     origin: [env.WEB_ORIGIN],
@@ -31,6 +36,8 @@ async function bootstrap(): Promise<void> {
   app.useGlobalFilters(app.get(ProblemDetailsFilter));
 
   // OpenAPI es la fuente de verdad; Scalar se monta solo en dev (ADR 0014).
+  // Se registra como middleware Express (no ruta Nest), por lo que el
+  // JwtAuthGuard global (APP_GUARD) no lo alcanza: sigue público por diseño (S8).
   const config = new DocumentBuilder()
     .setTitle('Gestión Escolar Fátima — API')
     .setDescription(
