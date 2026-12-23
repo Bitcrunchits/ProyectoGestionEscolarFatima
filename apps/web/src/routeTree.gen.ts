@@ -12,6 +12,9 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CambiarContrasenaRouteImport } from './routes/cambiar-contrasena'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as MateriasRouteImport } from './routes/materias'
+import { Route as ClasesIdRouteImport } from './routes/clases.$id'
+import { Route as ComisionesIdRouteImport } from './routes/comisiones.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -28,35 +31,81 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MateriasRoute = MateriasRouteImport.update({
+  id: '/materias',
+  path: '/materias',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ClasesIdRoute = ClasesIdRouteImport.update({
+  id: '/clases/$id',
+  path: '/clases/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ComisionesIdRoute = ComisionesIdRouteImport.update({
+  id: '/comisiones/$id',
+  path: '/comisiones/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
   '/login': typeof LoginRoute
+  '/materias': typeof MateriasRoute
+  '/clases/$id': typeof ClasesIdRoute
+  '/comisiones/$id': typeof ComisionesIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
   '/login': typeof LoginRoute
+  '/materias': typeof MateriasRoute
+  '/clases/$id': typeof ClasesIdRoute
+  '/comisiones/$id': typeof ComisionesIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
   '/login': typeof LoginRoute
+  '/materias': typeof MateriasRoute
+  '/clases/$id': typeof ClasesIdRoute
+  '/comisiones/$id': typeof ComisionesIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/cambiar-contrasena' | '/login'
+  fullPaths:
+    | '/'
+    | '/cambiar-contrasena'
+    | '/login'
+    | '/materias'
+    | '/clases/$id'
+    | '/comisiones/$id'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/cambiar-contrasena' | '/login'
-  id: '__root__' | '/' | '/cambiar-contrasena' | '/login'
+  to:
+    | '/'
+    | '/cambiar-contrasena'
+    | '/login'
+    | '/materias'
+    | '/clases/$id'
+    | '/comisiones/$id'
+  id:
+    | '__root__'
+    | '/'
+    | '/cambiar-contrasena'
+    | '/login'
+    | '/materias'
+    | '/clases/$id'
+    | '/comisiones/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CambiarContrasenaRoute: typeof CambiarContrasenaRoute
   LoginRoute: typeof LoginRoute
+  MateriasRoute: typeof MateriasRoute
+  ClasesIdRoute: typeof ClasesIdRoute
+  ComisionesIdRoute: typeof ComisionesIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -82,6 +131,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/materias': {
+      id: '/materias'
+      path: '/materias'
+      fullPath: '/materias'
+      preLoaderRoute: typeof MateriasRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/clases/$id': {
+      id: '/clases/$id'
+      path: '/clases/$id'
+      fullPath: '/clases/$id'
+      preLoaderRoute: typeof ClasesIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/comisiones/$id': {
+      id: '/comisiones/$id'
+      path: '/comisiones/$id'
+      fullPath: '/comisiones/$id'
+      preLoaderRoute: typeof ComisionesIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -89,6 +159,9 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CambiarContrasenaRoute: CambiarContrasenaRoute,
   LoginRoute: LoginRoute,
+  MateriasRoute: MateriasRoute,
+  ClasesIdRoute: ClasesIdRoute,
+  ComisionesIdRoute: ComisionesIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
+import { ROLES } from '@fatima/shared';
 import { apiFetch, leerDetalleProblema, type UsuarioSesion } from '../lib/api';
 
 export const Route = createFileRoute('/')({
@@ -71,6 +72,15 @@ function Inicio() {
           <p>
             Hola {me.data.nombre} {me.data.apellido} ({me.data.rol})
           </p>
+          {me.data.rol === ROLES.DOCENTE ? (
+            <p>
+              <Link to="/materias">Mis materias</Link>
+            </p>
+          ) : (
+            <p style={{ color: '#555' }}>
+              Pantallas de Preceptoría: próximamente.
+            </p>
+          )}
           <p>
             <Link to="/cambiar-contrasena">Cambiar contraseña</Link>
           </p>
