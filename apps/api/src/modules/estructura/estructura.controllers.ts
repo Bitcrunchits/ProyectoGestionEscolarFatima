@@ -35,9 +35,14 @@ import {
  *
  * Estructura común por recurso: GET lista paginada { data, meta } con orden
  * por id, GET :id, POST, PATCH :id y DELETE :id (ADR 0014).
+ *
+ * S8 (corregido L3): el ciclo lectivo lo crea Secretaría (rol diferido por
+ * ADR 0009; en el piloto lo hace el ADMIN a su nombre) — sus escrituras son
+ * @Roles(ADMIN) y el servicio exige un único ciclo 'abierto' a la vez.
  */
 
 const ESCRITURA = [ROLES.ADMIN, ROLES.PRECEPTORIA] as const;
+const ESCRITURA_CICLO = [ROLES.ADMIN] as const;
 
 @ApiTags('Estructura')
 @Controller('ciclos-lectivos')
@@ -56,19 +61,22 @@ export class CiclosLectivosController {
     return this.estructura.ciclosLectivos.detalle(id);
   }
 
-  @Roles(...ESCRITURA)
+  @Roles(...ESCRITURA_CICLO)
   @Post()
   crear(@Body() body: unknown) {
-    return this.estructura.ciclosLectivos.crear(parsearDto(crearCicloLectivoSchema, body));
+    return this.estructura.crearCicloLectivo(parsearDto(crearCicloLectivoSchema, body));
   }
 
-  @Roles(...ESCRITURA)
+  @Roles(...ESCRITURA_CICLO)
   @Patch(':id')
   actualizar(@Param('id', ParseIntPipe) id: number, @Body() body: unknown) {
-    return this.estructura.ciclosLectivos.actualizar(id, parsearDto(actualizarCicloLectivoSchema, body));
+    return this.estructura.actualizarCicloLectivo(
+      id,
+      parsearDto(actualizarCicloLectivoSchema, body),
+    );
   }
 
-  @Roles(...ESCRITURA)
+  @Roles(...ESCRITURA_CICLO)
   @HttpCode(204)
   @Delete(':id')
   async eliminar(@Param('id', ParseIntPipe) id: number) {
@@ -336,6 +344,22 @@ export class ComisionesController {
   @Delete(':id')
   async eliminar(@Param('id', ParseIntPipe) id: number) {
     await this.estructura.comisiones.eliminar(id);
+  }
+}
+
+/**
+ * S8: ciclo lectivo activo (el 'abierto') para los defaults de la web —
+ * los formularios de Preceptoría y docente preseleccionan el ciclo vigente.
+ * Lectura para autenticados; null si no hay ninguno abierto.
+ */
+@ApiTags('Estructura')
+@Controller('ciclo-activo')
+export class CicloActivoController {
+  constructor(private readonly estructura: EstructuraService) {}
+
+  @Get()
+  cicloActivo() {
+    return this.estructura.cicloActivo();
   }
 }
 

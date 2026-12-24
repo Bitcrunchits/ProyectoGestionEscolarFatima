@@ -1,10 +1,31 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import {
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, asc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { ROLES } from '@fatima/shared';
 import { DB } from '../../db/db.module';
 import type { Database } from '../../db/client';
-import { bloqueContenido, programaAnual, programaBloque, tema, unidad } from '../../db/schema';
+import {
+  asignacionDocente,
+  bloqueContenido,
+  cicloFormativo,
+  cicloLectivo,
+  comision,
+  curso,
+  division,
+  programaAnual,
+  programaBloque,
+  tema,
+  turno,
+  unidad,
+} from '../../db/schema';
 import { CrudTabla } from '../../common/crud';
 import { traducirErrorPg } from '../../common/db-errors';
+import { hoyISO } from '../../common/fechas';
+import type { UsuarioAutenticado } from '../auth/auth.constants';
 import type {
   CrearPrograma,
   CrearProgramaBloque,
@@ -12,12 +33,18 @@ import type {
   CrearUnidad,
 } from './programa.dto';
 
+/** Contexto del programa anual que la propiedad del docente exige (S2). */
+type ContextoPrograma = { materiaId: number; cursoId: number; cicloLectivoId: number };
+
 /**
- * S1/S2: catálogo de programa (DER §5-§6; ADR 0011). Bloques de contenidos y
- * programa anual compartido por materia+año del ciclo lectivo, con la
- * jerarquía programa_bloque → unidad → tema. Escritura desde controladores
- * con @Roles(ADMIN, PRECEPTORIA); la unicidad violada (23505) y el FK
- * restrict en uso (23503) se traducen a 409 problem+json.
+ * S1/S2 (corregido L3): catálogo de programa (DER §5-§6; ADR 0011).
+ * Bloques de contenidos: los crea Preceptoría (DER §5). El programa anual
+ * (y su jerarquía programa_bloque → unidad → tema) lo crea/edita el
+ * DOCENTE de la materia desde «Configuración de materias» (DER §5); ADMIN
+ * también puede; Preceptoría NO. El controlador filtra el rol y el servicio
+ * exige además asignación vigente (materia + curso + ciclo) para el docente;
+ * la unicidad violada (23505) y el FK restrict en uso (23503) se traducen a
+ * 409 problem+json.
  */
 @Injectable()
 export class ProgramaService {
@@ -69,13 +96,16 @@ export class ProgramaService {
   }
 
   /**
-   * S2: alta del programa anual compartido (ADR 0011). La unicidad
+   * S2 (corregido L3): alta del programa anual compartido (ADR 0011) — la
+   * crea el DOCENTE de la materia (o ADMIN). La unicidad
    * materia+curso+ciclo (invariante 11, programa_anual_materia_curso_ciclo_uq)
    * la responde la base como 409; FK inexistente como 400 amigable.
    */
   async crearPrograma(
+    usuario: UsuarioAutenticado,
     data: CrearPrograma,
   ): Promise<typeof programaAnual.$inferSelect> {
+    await this.exigirDuenoPrograma(usuario, data);
     try {
       const [nuevo] = await this.db
         .insert(programaAnual)
@@ -222,22 +252,19 @@ export class ProgramaService {
   }
 
   /**
-   * S2: habilita un bloque de contenidos en el programa (programa_bloque).
-   * 404 amigable si el programa o el bloque no existen; el par repetido
-   * (programa, bloque) responde 409 programa_bloque_programa_bloque_contenido_uq.
+   * S2 (corregido L3): habilita un bloque de contenidos en el programa
+   * (programa_bloque). El bloque lo creó Preceptoría; quien lo adjunta es el
+   * docente dueño del programa (o ADMIN). 404 amigable si el programa o el
+   * bloque no existen; el par repetido (programa, bloque) responde 409
+   * programa_bloque_programa_bloque_contenido_uq.
    */
   async activarBloque(
+    usuario: UsuarioAutenticado,
     programaId: number,
     data: CrearProgramaBloque,
   ): Promise<typeof programaBloque.$inferSelect> {
-    const [prog] = await this.db
-      .select({ id: programaAnual.id })
-      .from(programaAnual)
-      .where(eq(programaAnual.id, programaId))
-      .limit(1);
-    if (prog === undefined) {
-      throw new NotFoundException(`programa anual ${String(programaId)} no encontrado`);
-    }
+    const prog = await this.programaO404(programaId);
+    await this.exigirDuenoPrograma(usuario, prog);
     const [bloque] = await this.db
       .select({ id: bloqueContenido.id })
       .from(bloqueContenido)
@@ -266,10 +293,17 @@ export class ProgramaService {
   }
 
   /**
-   * S2: deshabilita un bloque del programa. Si el programa_bloque tiene
-   * unidades, el FK restrict responde 409 «recurso en uso» (23503).
+   * S2 (corregido L3): deshabilita un bloque del programa — docente dueño
+   * (o ADMIN). Si el programa_bloque tiene unidades, el FK restrict
+   * responde 409 «recurso en uso» (23503).
    */
-  async quitarBloque(programaId: number, programaBloqueId: number): Promise<void> {
+  async quitarBloque(
+    usuario: UsuarioAutenticado,
+    programaId: number,
+    programaBloqueId: number,
+  ): Promise<void> {
+    const prog = await this.programaO404(programaId);
+    await this.exigirDuenoPrograma(usuario, prog);
     const [pb] = await this.db
       .select({ id: programaBloque.id })
       .from(programaBloque)
@@ -290,22 +324,18 @@ export class ProgramaService {
   }
 
   /**
-   * S2: unidad dentro de un programa_bloque (DER §6). 404 amigable si el
+   * S2 (corregido L3): unidad dentro de un programa_bloque (DER §6) — la
+   * crea el docente dueño del programa (o ADMIN). 404 amigable si el
    * programa_bloque no existe; la FK unidad→programa_bloque queda cubierta
    * por la validación previa y por clase_unidad_bloque_fk en base.
    */
   async crearUnidad(
+    usuario: UsuarioAutenticado,
     programaBloqueId: number,
     data: CrearUnidad,
   ): Promise<typeof unidad.$inferSelect> {
-    const [pb] = await this.db
-      .select({ id: programaBloque.id })
-      .from(programaBloque)
-      .where(eq(programaBloque.id, programaBloqueId))
-      .limit(1);
-    if (pb === undefined) {
-      throw new NotFoundException(`programa_bloque ${String(programaBloqueId)} no encontrado`);
-    }
+    const prog = await this.programaDeProgramaBloque(programaBloqueId);
+    await this.exigirDuenoPrograma(usuario, prog);
     try {
       const [nueva] = await this.db
         .insert(unidad)
@@ -323,16 +353,17 @@ export class ProgramaService {
     }
   }
 
-  /** S2: tema dentro de una unidad. Nombre repetido → 409 tema_unidad_nombre_uq. */
-  async crearTema(unidadId: number, data: CrearTema): Promise<typeof tema.$inferSelect> {
-    const [un] = await this.db
-      .select({ id: unidad.id })
-      .from(unidad)
-      .where(eq(unidad.id, unidadId))
-      .limit(1);
-    if (un === undefined) {
-      throw new NotFoundException(`unidad ${String(unidadId)} no encontrada`);
-    }
+  /**
+   * S2 (corregido L3): tema dentro de una unidad — docente dueño (o ADMIN).
+   * Nombre repetido → 409 tema_unidad_nombre_uq.
+   */
+  async crearTema(
+    usuario: UsuarioAutenticado,
+    unidadId: number,
+    data: CrearTema,
+  ): Promise<typeof tema.$inferSelect> {
+    const prog = await this.programaDeUnidad(unidadId);
+    await this.exigirDuenoPrograma(usuario, prog);
     try {
       const [nuevo] = await this.db
         .insert(tema)
@@ -348,6 +379,152 @@ export class ProgramaService {
     } catch (error) {
       traducirErrorPg(error);
     }
+  }
+
+  /** S2 (corregido L3): edición de unidad — docente dueño (o ADMIN). */
+  async actualizarUnidad(
+    usuario: UsuarioAutenticado,
+    id: number,
+    values: Partial<typeof unidad.$inferInsert>,
+  ): Promise<typeof unidad.$inferSelect> {
+    const prog = await this.programaDeUnidad(id);
+    await this.exigirDuenoPrograma(usuario, prog);
+    return this.unidades.actualizar(id, values);
+  }
+
+  /** S2 (corregido L3): borrado de unidad — docente dueño (o ADMIN). */
+  async eliminarUnidad(usuario: UsuarioAutenticado, id: number): Promise<void> {
+    const prog = await this.programaDeUnidad(id);
+    await this.exigirDuenoPrograma(usuario, prog);
+    await this.unidades.eliminar(id);
+  }
+
+  /** S2 (corregido L3): edición de tema — docente dueño (o ADMIN). */
+  async actualizarTema(
+    usuario: UsuarioAutenticado,
+    id: number,
+    values: Partial<typeof tema.$inferInsert>,
+  ): Promise<typeof tema.$inferSelect> {
+    const prog = await this.programaDeTema(id);
+    await this.exigirDuenoPrograma(usuario, prog);
+    return this.temas.actualizar(id, values);
+  }
+
+  /** S2 (corregido L3): borrado de tema — docente dueño (o ADMIN). */
+  async eliminarTema(usuario: UsuarioAutenticado, id: number): Promise<void> {
+    const prog = await this.programaDeTema(id);
+    await this.exigirDuenoPrograma(usuario, prog);
+    await this.temas.eliminar(id);
+  }
+
+  /**
+   * S2 (corregido L3): propiedad del programa (DER §5 «Configuración de
+   * materias»). ADMIN siempre; el DOCENTE necesita asignación vigente en
+   * una comisión de la MISMA materia, del MISMO curso y del MISMO ciclo
+   * lectivo del programa (comisión → división → curso → ciclo formativo →
+   * turno → ciclo lectivo). Preceptoría no llega: el guard de roles del
+   * controlador la corta antes.
+   */
+  private async exigirDuenoPrograma(
+    usuario: UsuarioAutenticado,
+    programa: ContextoPrograma,
+  ): Promise<void> {
+    if (usuario.rol === ROLES.ADMIN) {
+      return;
+    }
+    const hoy = hoyISO();
+    const [asignacion] = await this.db
+      .select({ id: asignacionDocente.id })
+      .from(asignacionDocente)
+      .innerJoin(comision, eq(asignacionDocente.comisionId, comision.id))
+      .innerJoin(division, eq(comision.divisionId, division.id))
+      .innerJoin(curso, eq(division.cursoId, curso.id))
+      .innerJoin(cicloFormativo, eq(curso.cicloFormativoId, cicloFormativo.id))
+      .innerJoin(turno, eq(cicloFormativo.turnoId, turno.id))
+      .innerJoin(cicloLectivo, eq(turno.cicloLectivoId, cicloLectivo.id))
+      .where(
+        and(
+          eq(asignacionDocente.usuarioId, usuario.id),
+          eq(comision.materiaId, programa.materiaId),
+          eq(division.cursoId, programa.cursoId),
+          eq(cicloLectivo.id, programa.cicloLectivoId),
+          lte(asignacionDocente.vigenciaDesde, hoy),
+          or(
+            isNull(asignacionDocente.vigenciaHasta),
+            gte(asignacionDocente.vigenciaHasta, hoy),
+          ),
+        ),
+      )
+      .limit(1);
+    if (asignacion === undefined) {
+      throw new ForbiddenException('no dictás esta materia en este año/ciclo');
+    }
+  }
+
+  /** Programa anual por id; 404 problem+json si no existe. */
+  private async programaO404(
+    programaId: number,
+  ): Promise<typeof programaAnual.$inferSelect> {
+    const [prog] = await this.db
+      .select()
+      .from(programaAnual)
+      .where(eq(programaAnual.id, programaId))
+      .limit(1);
+    if (prog === undefined) {
+      throw new NotFoundException(`programa anual ${String(programaId)} no encontrado`);
+    }
+    return prog;
+  }
+
+  /** Programa anual padre de un programa_bloque; 404 si no existe. */
+  private async programaDeProgramaBloque(
+    programaBloqueId: number,
+  ): Promise<typeof programaAnual.$inferSelect> {
+    const [prog] = await this.db
+      .select({ programa: programaAnual })
+      .from(programaBloque)
+      .innerJoin(programaAnual, eq(programaBloque.programaAnualId, programaAnual.id))
+      .where(eq(programaBloque.id, programaBloqueId))
+      .limit(1);
+    if (prog === undefined) {
+      throw new NotFoundException(`programa_bloque ${String(programaBloqueId)} no encontrado`);
+    }
+    return prog.programa;
+  }
+
+  /** Programa anual padre de una unidad; 404 si no existe. */
+  private async programaDeUnidad(
+    unidadId: number,
+  ): Promise<typeof programaAnual.$inferSelect> {
+    const [prog] = await this.db
+      .select({ programa: programaAnual })
+      .from(unidad)
+      .innerJoin(programaBloque, eq(unidad.programaBloqueId, programaBloque.id))
+      .innerJoin(programaAnual, eq(programaBloque.programaAnualId, programaAnual.id))
+      .where(eq(unidad.id, unidadId))
+      .limit(1);
+    if (prog === undefined) {
+      throw new NotFoundException(`unidad ${String(unidadId)} no encontrada`);
+    }
+    return prog.programa;
+  }
+
+  /** Programa anual padre de un tema; 404 si no existe. */
+  private async programaDeTema(
+    temaId: number,
+  ): Promise<typeof programaAnual.$inferSelect> {
+    const [prog] = await this.db
+      .select({ programa: programaAnual })
+      .from(tema)
+      .innerJoin(unidad, eq(tema.unidadId, unidad.id))
+      .innerJoin(programaBloque, eq(unidad.programaBloqueId, programaBloque.id))
+      .innerJoin(programaAnual, eq(programaBloque.programaAnualId, programaAnual.id))
+      .where(eq(tema.id, temaId))
+      .limit(1);
+    if (prog === undefined) {
+      throw new NotFoundException(`tema ${String(temaId)} no encontrado`);
+    }
+    return prog.programa;
   }
 }
 

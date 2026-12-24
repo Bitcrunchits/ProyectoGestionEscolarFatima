@@ -1,4 +1,5 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { ConflictException, Inject, Injectable } from '@nestjs/common';
+import { and, desc, eq, ne } from 'drizzle-orm';
 import { DB } from '../../db/db.module';
 import type { Database } from '../../db/client';
 import {
@@ -53,11 +54,73 @@ export class EstructuraService {
   }
 
   /**
-   * vigenciaDesde de una asignación nueva: hoy por defecto (S1/DER §2; la
-   * asignación debe estar vigente para que aparezca en «Mis materias»).
+   * Vigencia de una asignación (DER §2). vigenciaDesde por defecto hoy para
+   * que «Mis materias» la vea de inmediato.
    */
   vigenciaPorDefecto(vigenciaDesde?: string): string {
     return vigenciaDesde ?? hoyISO();
+  }
+
+  /**
+   * S8: ciclo lectivo activo (el 'abierto') — defaults de los formularios
+   * de la web (Preceptoría y docente heredan el ciclo vigente). Datos
+   * previos a la invariante pueden tener más de uno abierto: se devuelve el
+   * de mayor año.
+   */
+  async cicloActivo(): Promise<typeof cicloLectivo.$inferSelect | null> {
+    const [ciclo] = await this.db
+      .select()
+      .from(cicloLectivo)
+      .where(eq(cicloLectivo.estado, 'abierto'))
+      .orderBy(desc(cicloLectivo.anio))
+      .limit(1);
+    return ciclo ?? null;
+  }
+
+  /**
+   * S8: alta de ciclo lectivo. Lo crea Secretaría; en el piloto lo hace el
+   * ADMIN a su nombre (rol diferido, ADR 0009). Solo UN ciclo 'abierto' a
+   * la vez: si ya hay uno abierto y el nuevo nace abierto (estado por
+   * defecto de la tabla) → 409.
+   */
+  async crearCicloLectivo(
+    data: { anio: number; estado?: 'abierto' | 'cerrado' },
+  ): Promise<typeof cicloLectivo.$inferSelect> {
+    const estado = data.estado ?? 'abierto';
+    if (estado === 'abierto') {
+      await this.exigirSinCicloAbierto();
+    }
+    return this.ciclosLectivos.crear({ anio: data.anio, estado });
+  }
+
+  /**
+   * S8: edición de ciclo lectivo (ADMIN). Poner estado 'abierto' mientras
+   * OTRO ciclo ya está abierto → 409 (solo un abierto a la vez).
+   */
+  async actualizarCicloLectivo(
+    id: number,
+    data: { anio?: number; estado?: 'abierto' | 'cerrado' },
+  ): Promise<typeof cicloLectivo.$inferSelect> {
+    if (data.estado === 'abierto') {
+      await this.exigirSinCicloAbierto(id);
+    }
+    return this.ciclosLectivos.actualizar(id, data);
+  }
+
+  /** Invariante S8: a lo sumo un ciclo 'abierto' (excluyendo `exceptoId`). */
+  private async exigirSinCicloAbierto(exceptoId?: number): Promise<void> {
+    const condiciones = [eq(cicloLectivo.estado, 'abierto')];
+    if (exceptoId !== undefined) {
+      condiciones.push(ne(cicloLectivo.id, exceptoId));
+    }
+    const [abierto] = await this.db
+      .select({ id: cicloLectivo.id })
+      .from(cicloLectivo)
+      .where(and(...condiciones))
+      .limit(1);
+    if (abierto !== undefined) {
+      throw new ConflictException('ya existe un ciclo lectivo abierto');
+    }
   }
 
   /**

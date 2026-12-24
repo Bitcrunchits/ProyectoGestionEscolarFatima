@@ -3,6 +3,7 @@ import { EstructuraService } from './estructura.service';
 import {
   AreasController,
   AsignacionesDocenteController,
+  CicloActivoController,
   CiclosFormativosController,
   CiclosLectivosController,
   ComisionesController,
@@ -26,6 +27,7 @@ import {
     ComisionesController,
     AsignacionesDocenteController,
     EstadosAsistenciaController,
+    CicloActivoController,
   ],
   providers: [EstructuraService],
 })

@@ -9,10 +9,13 @@ import {
   Patch,
   Post,
   Query,
+  Req,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { ROLES } from '@fatima/shared';
 import { Roles } from '../auth/decorators/roles.decorator';
+import type { UsuarioAutenticado } from '../auth/auth.constants';
 import { parsearDto } from '../../common/validation';
 import { pagina, parsearPaginacion } from '../../common/pagination';
 import { ProgramaService } from './programa.service';
@@ -29,14 +32,26 @@ import {
   programaFiltrosSchema,
 } from './programa.dto';
 
+type RequestConUsuario = Request & { user?: UsuarioAutenticado };
+
+function usuarioDe(req: RequestConUsuario): UsuarioAutenticado {
+  return req.user as UsuarioAutenticado;
+}
+
 /**
- * S1/S2: catálogo de programa (DER §5-§6; ADR 0011). Escritura reservada a
- * Administrador y Preceptoría; lectura para cualquier usuario autenticado
- * (JwtAuthGuard global). zod se parsea en el handler ANTES del servicio;
- * 23505→409 y 23503→409/400 en la capa de acceso a datos (ADR 0014).
+ * S1/S2 (corregido L3): catálogo de programa (DER §5-§6; ADR 0011). Los
+ * BLOQUES DE CONTENIDOS los escribe Preceptoría/Admin (DER §5 'Bloques
+ * configurados por Preceptoría'); el PROGRAMA ANUAL y su jerarquía
+ * (programa_bloque → unidad → tema) lo escribe el DOCENTE dueño de la
+ * materia desde «Configuración de materias» o el ADMIN; el servicio exige
+ * además la asignación vigente del docente. Lectura para cualquier usuario
+ * autenticado (JwtAuthGuard global). zod se parsea en el handler ANTES del
+ * servicio; 23505→409 y 23503→409/400 en la capa de acceso a datos
+ * (ADR 0014).
  */
 
 const ESCRITURA = [ROLES.ADMIN, ROLES.PRECEPTORIA] as const;
+const EDICION_PROGRAMA = [ROLES.DOCENTE, ROLES.ADMIN] as const;
 
 @ApiTags('Programa')
 @Controller('bloques-contenido')
@@ -80,9 +95,12 @@ export class BloquesContenidoController {
 }
 
 /**
- * S2: programa anual compartido por materia+año (ADR 0011). POST crea el
- * programa (unicidad materia+curso+ciclo → 409); los bloques habilitados se
- * vinculan con POST /programas/:id/bloques (programa_bloque).
+ * S2 (corregido L3): programa anual compartido por materia+año (ADR 0011) —
+ * lo crea/edita el DOCENTE de la materia (o ADMIN); Preceptoría NO (solo
+ * sus bloques). POST crea el programa (unicidad materia+curso+ciclo → 409);
+ * los bloques habilitados se vinculan con POST /programas/:id/bloques
+ * (programa_bloque). El servicio valida la propiedad contra
+ * asignacion_docente (403 'no dictás esta materia en este año/ciclo').
  */
 @ApiTags('Programa')
 @Controller('programas')
@@ -102,84 +120,123 @@ export class ProgramasController {
     return this.programa.detallePrograma(id);
   }
 
-  @Roles(...ESCRITURA)
+  @Roles(...EDICION_PROGRAMA)
   @Post()
-  crear(@Body() body: unknown) {
-    return this.programa.crearPrograma(parsearDto(crearProgramaSchema, body));
+  crear(@Req() req: RequestConUsuario, @Body() body: unknown) {
+    return this.programa.crearPrograma(usuarioDe(req), parsearDto(crearProgramaSchema, body));
   }
 
   /** Vincula (habilita) un bloque de contenidos al programa. */
-  @Roles(...ESCRITURA)
+  @Roles(...EDICION_PROGRAMA)
   @Post(':id/bloques')
-  activarBloque(@Param('id', ParseIntPipe) id: number, @Body() body: unknown) {
-    return this.programa.activarBloque(id, parsearDto(crearProgramaBloqueSchema, body));
+  activarBloque(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.programa.activarBloque(usuarioDe(req), id, parsearDto(crearProgramaBloqueSchema, body));
   }
 
   /** Desvincula un bloque del programa; con unidades → 409 en uso. */
-  @Roles(...ESCRITURA)
+  @Roles(...EDICION_PROGRAMA)
   @HttpCode(204)
   @Delete(':id/bloques/:programaBloqueId')
   quitarBloque(
     @Param('id', ParseIntPipe) id: number,
     @Param('programaBloqueId', ParseIntPipe) programaBloqueId: number,
+    @Req() req: RequestConUsuario,
   ) {
-    return this.programa.quitarBloque(id, programaBloqueId);
+    return this.programa.quitarBloque(usuarioDe(req), id, programaBloqueId);
   }
 }
 
-/** S2: unidades dentro de un programa_bloque (DER §6). */
+/** S2 (corregido L3): unidades dentro de un programa_bloque (DER §6). */
 @ApiTags('Programa')
 @Controller('programa-bloques')
 export class ProgramaBloquesController {
   constructor(private readonly programa: ProgramaService) {}
 
-  @Roles(...ESCRITURA)
+  @Roles(...EDICION_PROGRAMA)
   @Post(':id/unidades')
-  crearUnidad(@Param('id', ParseIntPipe) id: number, @Body() body: unknown) {
-    return this.programa.crearUnidad(id, parsearDto(crearUnidadSchema, body));
+  crearUnidad(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.programa.crearUnidad(usuarioDe(req), id, parsearDto(crearUnidadSchema, body));
   }
 }
 
+/**
+ * S2 (corregido L3): unidades del programa — las edita el docente dueño
+ * (o ADMIN); el servicio resuelve la unidad hasta su programa_anual y
+ * exige la asignación vigente (403 'no dictás esta materia...').
+ */
 @ApiTags('Programa')
 @Controller('unidades')
 export class UnidadesController {
   constructor(private readonly programa: ProgramaService) {}
 
-  @Roles(...ESCRITURA)
+  @Roles(...EDICION_PROGRAMA)
   @Post(':id/temas')
-  crearTema(@Param('id', ParseIntPipe) id: number, @Body() body: unknown) {
-    return this.programa.crearTema(id, parsearDto(crearTemaSchema, body));
+  crearTema(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.programa.crearTema(usuarioDe(req), id, parsearDto(crearTemaSchema, body));
   }
 
-  @Roles(...ESCRITURA)
+  @Roles(...EDICION_PROGRAMA)
   @Patch(':id')
-  actualizar(@Param('id', ParseIntPipe) id: number, @Body() body: unknown) {
-    return this.programa.unidades.actualizar(id, parsearDto(actualizarUnidadSchema, body));
+  actualizar(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.programa.actualizarUnidad(
+      usuarioDe(req),
+      id,
+      parsearDto(actualizarUnidadSchema, body),
+    );
   }
 
-  @Roles(...ESCRITURA)
+  @Roles(...EDICION_PROGRAMA)
   @HttpCode(204)
   @Delete(':id')
-  async eliminar(@Param('id', ParseIntPipe) id: number) {
-    await this.programa.unidades.eliminar(id);
+  async eliminar(@Param('id', ParseIntPipe) id: number, @Req() req: RequestConUsuario) {
+    await this.programa.eliminarUnidad(usuarioDe(req), id);
   }
 }
 
+/**
+ * S2 (corregido L3): temas del programa — los edita el docente dueño
+ * (o ADMIN); el servicio resuelve el tema hasta su programa_anual y exige
+ * la asignación vigente.
+ */
 @ApiTags('Programa')
 @Controller('temas')
 export class TemasController {
   constructor(private readonly programa: ProgramaService) {}
 
-  @Roles(...ESCRITURA)
+  @Roles(...EDICION_PROGRAMA)
   @Patch(':id')
-  actualizar(@Param('id', ParseIntPipe) id: number, @Body() body: unknown) {
-    return this.programa.temas.actualizar(id, parsearDto(actualizarTemaSchema, body));
+  actualizar(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.programa.actualizarTema(
+      usuarioDe(req),
+      id,
+      parsearDto(actualizarTemaSchema, body),
+    );
   }
 
-  @Roles(...ESCRITURA)
+  @Roles(...EDICION_PROGRAMA)
   @HttpCode(204)
   @Delete(':id')
-  async eliminar(@Param('id', ParseIntPipe) id: number) {
-    await this.programa.temas.eliminar(id);
+  async eliminar(@Param('id', ParseIntPipe) id: number, @Req() req: RequestConUsuario) {
+    await this.programa.eliminarTema(usuarioDe(req), id);
   }
 }
