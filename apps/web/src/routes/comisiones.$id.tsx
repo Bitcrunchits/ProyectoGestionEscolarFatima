@@ -108,11 +108,18 @@ function Curso() {
     e.preventDefault();
     setAbrirError(null);
     setAbrirOk(null);
+    const actividadTrim = actividad.trim();
+    // Espejo del límite del backend (DER §3): sin fecha ni actividad no hay
+    // clase — el form no la envía y explica por qué.
+    if (fecha === '' || actividadTrim === '') {
+      setAbrirError('La fecha y la actividad realizada son obligatorias (DER §3).');
+      return;
+    }
     const duracionTrim = duracion.trim();
     abrirMutation.mutate({
       fecha,
+      actividadRealizada: actividadTrim,
       ...(duracionTrim !== '' ? { duracionEfectiva: Number(duracionTrim) } : {}),
-      ...(actividad.trim() !== '' ? { actividadRealizada: actividad.trim() } : {}),
       ...(observaciones.trim() !== '' ? { observaciones: observaciones.trim() } : {}),
       ...(firma ? { firma: true } : {}),
     });
@@ -221,7 +228,7 @@ function Curso() {
           </p>
           <p>
             <label>
-              Actividad realizada
+              Actividad realizada *
               <br />
               <input
                 type="text"
@@ -229,6 +236,8 @@ function Curso() {
                 value={actividad}
                 onChange={(e) => setActividad(e.target.value)}
                 size={40}
+                maxLength={2000}
+                required
               />
             </label>
           </p>

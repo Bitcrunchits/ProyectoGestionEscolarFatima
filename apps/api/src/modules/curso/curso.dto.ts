@@ -17,7 +17,13 @@ export const crearClaseSchema = z.object({
         .positive('debe ser positiva (minutos)'),
     )
     .nullish(),
-  actividadRealizada: z.string().trim().max(2000, 'máximo 2000 caracteres').nullish(),
+  // DER §3: «Escribe el nombre de la actividad realizada» — una clase sin
+  // actividad es una fila vacía del libro de aula, no una clase.
+  actividadRealizada: z
+    .string({ error: 'actividadRealizada es requerida' })
+    .trim()
+    .min(1, 'la actividad realizada es requerida (DER §3)')
+    .max(2000, 'máximo 2000 caracteres'),
   observaciones: z.string().trim().max(2000, 'máximo 2000 caracteres').nullish(),
   firma: z.boolean().optional(),
 });
