@@ -14,10 +14,12 @@ import { useCatalogo, useSesion } from '../lib/consultas';
 import { ROLES } from '@fatima/shared';
 
 /**
- * S6 (mínima): jerarquía de un programa anual (ADR 0011) — bloques
- * habilitados (programa_bloque), unidades y temas. Preceptoría/Admin
- * adjunta bloques del catálogo, crea unidades/temas y quita lo que la API
- * permite borrar (los 409 «recurso en uso» se muestran tal cual).
+ * S6 (corregido L3): jerarquía de un programa anual (ADR 0011) — bloques
+ * habilitados (programa_bloque), unidades y temas. Desde L3 la edita el
+ * DOCENTE dueño de la materia (la pantalla del docente es
+ * /configuracion-materias/:comisionId) o el ADMIN; Preceptoría ya no puede
+ * escribir (la API responde 403 y el detalle se muestra tal cual). Los 409
+ * «recurso en uso» también se muestran tal cual.
  */
 export const Route = createFileRoute('/programas/$id')({
   component: Programa,
@@ -51,7 +53,7 @@ function Programa() {
   const puedeEditar =
     me.data !== null &&
     me.data !== undefined &&
-    (me.data.rol === ROLES.PRECEPTORIA || me.data.rol === ROLES.ADMIN);
+    (me.data.rol === ROLES.DOCENTE || me.data.rol === ROLES.ADMIN);
 
   // ── Acciones (los errores/oks se muestran en un solo lugar, verbatim) ──
   const [accionError, setAccionError] = useState<string | null>(null);
@@ -226,7 +228,7 @@ function Programa() {
     <div style={{ fontFamily: 'system-ui', padding: '2rem', maxWidth: 720 }}>
       <h1>Programa anual</h1>
       <p>
-        <Link to="/configuracion">← Configuración de materias</Link>
+        <Link to="/">← Inicio</Link>
       </p>
 
       {detalle.isPending ? (

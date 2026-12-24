@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   apiFetch,
   leerDetalleProblema,
+  type CicloLectivoItem,
   type MateriaAsignada,
   type Pagina,
   type ProgramaComision,
@@ -91,6 +92,29 @@ export function useCatalogo<T>(ruta: string) {
         throw new Error(await leerDetalleProblema(res));
       }
       return ((await res.json()) as Pagina<T>).data;
+    },
+    retry: false,
+  });
+}
+
+/**
+ * S8: ciclo lectivo activo (GET /ciclo-activo) — el 'abierto' vigente que
+ * heredan por defecto los formularios (bloques de Preceptoría y
+ * configuración de materias del docente). null si no hay ninguno abierto o
+ * sin sesión (401).
+ */
+export function useCicloActivo() {
+  return useQuery({
+    queryKey: ['ciclo-activo'],
+    queryFn: async (): Promise<CicloLectivoItem | null> => {
+      const res = await apiFetch('/ciclo-activo');
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as CicloLectivoItem | null;
     },
     retry: false,
   });

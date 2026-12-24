@@ -66,7 +66,7 @@ function Inicio() {
             </p>
           ) : me.data.rol === ROLES.PRECEPTORIA || me.data.rol === ROLES.ADMIN ? (
             <p>
-              <Link to="/configuracion">Configuración de materias</Link>
+              <Link to="/configuracion">Bloques de contenidos</Link>
             </p>
           ) : (
             <p style={{ color: '#555' }}>

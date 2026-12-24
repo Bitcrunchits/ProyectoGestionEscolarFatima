@@ -1,23 +1,22 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { ROLES } from '@fatima/shared';
 import {
   apiFetch,
   leerDetalleProblema,
   type BloqueContenidoItem,
   type CicloLectivoItem,
-  type CursoItem,
-  type MateriaItem,
-  type ProgramaAnualItem,
 } from '../lib/api';
-import { useCatalogo, useSesion } from '../lib/consultas';
+import { useCatalogo, useCicloActivo, useSesion } from '../lib/consultas';
 
 /**
- * S6 (mínima): configuración del programa para Preceptoría/Admin — bloques
- * de contenidos y programas anuales por materia+año (ADR 0011). Cada
- * programa abre su jerarquía bloque → unidad → tema en /programas/:id.
- * La API exige los roles: sin sesión o sin rol, solo se explica.
+ * S6 (corregido L3): «Bloques de contenidos» — SOLO Preceptoría/Admin
+ * (DER §5 'Bloques configurados por Preceptoría'). El programa proyectado de
+ * cada materia lo carga el docente en /configuracion-materias/:comisionId.
+ * Ciclo lectivo = año; cuatrimestre = 1.º/2.º (nunca un año bajo
+ * 'cuatrimestre'). El ciclo lectivo del formulario hereda por defecto el
+ * ciclo abierto (S8, GET /ciclo-activo).
  */
 export const Route = createFileRoute('/configuracion')({
   component: Configuracion,
@@ -28,7 +27,7 @@ function Configuracion() {
 
   return (
     <div style={{ fontFamily: 'system-ui', padding: '2rem', maxWidth: 720 }}>
-      <h1>Configuración de materias</h1>
+      <h1>Bloques de contenidos</h1>
       <p>
         <Link to="/">← Inicio</Link>
       </p>
@@ -45,26 +44,29 @@ function Configuracion() {
         </p>
       ) : me.data.rol !== ROLES.PRECEPTORIA && me.data.rol !== ROLES.ADMIN ? (
         <p role="alert" style={{ color: '#b00020' }}>
-          Se requiere rol Preceptoría o Administrador para configurar el
-          programa (tu rol es {me.data.rol}).
+          Los bloques de contenidos los configura Preceptoría (tu rol es{' '}
+          {me.data.rol}); el programa de tu materia se carga en «Configuración
+          de materias» desde «Mis materias».
         </p>
       ) : (
-        <ConfiguracionPrograma />
+        <BloquesContenidos />
       )}
     </div>
   );
 }
 
-function ConfiguracionPrograma() {
+/** Cuatrimestre del DER §5: 1.º o 2.º — nunca un año. */
+function etiquetaCuatrimestre(cuatrimestre: number): string {
+  return cuatrimestre === 1 ? '1.er cuatrimestre' : '2.º cuatrimestre';
+}
+
+function BloquesContenidos() {
   const queryClient = useQueryClient();
 
   const bloques = useCatalogo<BloqueContenidoItem>('/bloques-contenido');
   const ciclos = useCatalogo<CicloLectivoItem>('/ciclos-lectivos');
-  const materias = useCatalogo<MateriaItem>('/materias');
-  const cursos = useCatalogo<CursoItem>('/cursos');
-  const programas = useCatalogo<ProgramaAnualItem>('/programas');
+  const cicloActivo = useCicloActivo();
 
-  // ── Bloques de contenidos: alta y borrado (S1) ──
   const [bcCodigo, setBcCodigo] = useState('');
   const [bcNombre, setBcNombre] = useState('');
   const [bcCiclo, setBcCiclo] = useState('');
@@ -72,6 +74,14 @@ function ConfiguracionPrograma() {
   const [bcCicloFormativo, setBcCicloFormativo] = useState('basico');
   const [bloqueError, setBloqueError] = useState<string | null>(null);
   const [bloqueOk, setBloqueOk] = useState<string | null>(null);
+
+  // S8: el ciclo lectivo hereda por defecto el ciclo abierto (salvo elección
+  // explícita del usuario: solo se preselecciona mientras el campo está vacío).
+  useEffect(() => {
+    if (cicloActivo.data != null && bcCiclo === '') {
+      setBcCiclo(String(cicloActivo.data.id));
+    }
+  }, [cicloActivo.data, bcCiclo]);
 
   const crearBloque = useMutation({
     mutationFn: async (dto: {
@@ -144,240 +154,144 @@ function ConfiguracionPrograma() {
     });
   }
 
-  // ── Programas anuales por materia+año (S2, ADR 0011) ──
-  const [progMateria, setProgMateria] = useState('');
-  const [progCurso, setProgCurso] = useState('');
-  const [progCiclo, setProgCiclo] = useState('');
-  const [progError, setProgError] = useState<string | null>(null);
-  const [progOk, setProgOk] = useState<string | null>(null);
-
-  const crearPrograma = useMutation({
-    mutationFn: async (dto: {
-      materiaId: number;
-      cursoId: number;
-      cicloLectivoId: number;
-    }) => {
-      const res = await apiFetch('/programas', {
-        method: 'POST',
-        body: JSON.stringify(dto),
-      });
-      if (!res.ok) {
-        // 409 programa_anual_materia_curso_ciclo_uq: detalle verbatim.
-        throw new Error(await leerDetalleProblema(res));
-      }
-      return (await res.json()) as ProgramaAnualItem;
-    },
-    onSuccess: (p) => {
-      setProgOk(`Programa ${String(p.id)} creado.`);
-      setProgError(null);
-      queryClient.invalidateQueries({ queryKey: ['catalogo', '/programas'] });
-    },
-    onError: (err: Error) => {
-      setProgError(err.message);
-      setProgOk(null);
-    },
-  });
-
-  function onCrearPrograma(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setProgError(null);
-    setProgOk(null);
-    if (progMateria === '' || progCurso === '' || progCiclo === '') {
-      setProgError('Materia, curso y ciclo lectivo son obligatorios.');
-      return;
-    }
-    crearPrograma.mutate({
-      materiaId: Number(progMateria),
-      cursoId: Number(progCurso),
-      cicloLectivoId: Number(progCiclo),
-    });
-  }
-
-  // Etiquetas de los programas: ids → nombres de los catálogos (S1).
-  const nombreMateria = new Map(
-    (materias.data ?? []).map((m) => [m.id, m.nombre] as const),
-  );
-  const numeroCurso = new Map(
-    (cursos.data ?? []).map((c) => [c.id, c.numero] as const),
-  );
+  // Ciclo lectivo (año) de cada bloque: ids → año del catálogo (S1).
   const anioCiclo = new Map(
     (ciclos.data ?? []).map((c) => [c.id, c.anio] as const),
   );
 
   return (
-    <div>
-      <section>
-        <h2>Bloques de contenidos</h2>
-        <form onSubmit={onCrearBloque}>
-          <label>
-            Código (CO1, CO2…)
-            <br />
-            <input
-              type="text"
-              value={bcCodigo}
-              onChange={(e) => setBcCodigo(e.target.value)}
-              size={8}
-              maxLength={20}
-            />
-          </label>{' '}
-          <label>
-            Nombre
-            <br />
-            <input
-              type="text"
-              value={bcNombre}
-              onChange={(e) => setBcNombre(e.target.value)}
-              size={32}
-              maxLength={200}
-            />
-          </label>{' '}
-          <label>
-            Ciclo lectivo
-            <br />
-            <select value={bcCiclo} onChange={(e) => setBcCiclo(e.target.value)}>
-              <option value="">elegí…</option>
-              {(ciclos.data ?? []).map((c) => (
-                <option key={c.id} value={String(c.id)}>
-                  {String(c.anio)} ({c.estado})
-                </option>
-              ))}
-            </select>
-          </label>{' '}
-          <label>
-            Cuatrimestre
-            <br />
-            <select
-              value={bcCuatrimestre}
-              onChange={(e) => setBcCuatrimestre(e.target.value)}
-            >
-              <option value="1">1</option>
-              <option value="2">2</option>
-            </select>
-          </label>{' '}
-          <label>
-            Ciclo formativo (basico/orientado)
-            <br />
-            <input
-              type="text"
-              value={bcCicloFormativo}
-              onChange={(e) => setBcCicloFormativo(e.target.value)}
-              size={10}
-              maxLength={50}
-            />
-          </label>
-          <p>
-            <button type="submit" disabled={crearBloque.isPending}>
-              {crearBloque.isPending ? 'Creando…' : 'Crear bloque'}
-            </button>
-          </p>
-        </form>
-        {bloqueError !== null && (
-          <p role="alert" style={{ color: '#b00020' }}>
-            {bloqueError}
-          </p>
-        )}
-        {bloqueOk !== null && <p style={{ color: '#0a7a0a' }}>{bloqueOk}</p>}
-        {bloques.isError ? (
-          <p role="alert" style={{ color: '#b00020' }}>
-            {bloques.error.message}
-          </p>
-        ) : (
-          <ul>
-            {(bloques.data ?? []).map((b) => (
-              <li key={b.id} style={{ marginBottom: '0.3rem' }}>
-                {b.codigo} — {b.nombre} · cuatrimestre {String(b.cuatrimestre)}{' '}
-                · ciclo {b.cicloFormativo}{' '}
-                <button
-                  type="button"
-                  disabled={eliminarBloque.isPending}
-                  onClick={() => {
-                    setBloqueError(null);
-                    setBloqueOk(null);
-                    eliminarBloque.mutate(b.id);
-                  }}
-                >
-                  Eliminar
-                </button>
-              </li>
+    <section>
+      <h2>Nuevo bloque</h2>
+      <form onSubmit={onCrearBloque}>
+        <label>
+          Código (e.g. CB1)
+          <br />
+          <input
+            type="text"
+            value={bcCodigo}
+            onChange={(e) => setBcCodigo(e.target.value)}
+            size={8}
+            maxLength={20}
+          />
+        </label>{' '}
+        <label>
+          Nombre
+          <br />
+          <input
+            type="text"
+            value={bcNombre}
+            onChange={(e) => setBcNombre(e.target.value)}
+            size={32}
+            maxLength={200}
+          />
+        </label>{' '}
+        <label>
+          Ciclo lectivo
+          <br />
+          <select value={bcCiclo} onChange={(e) => setBcCiclo(e.target.value)}>
+            <option value="">elegí…</option>
+            {(ciclos.data ?? []).map((c) => (
+              <option key={c.id} value={String(c.id)}>
+                {String(c.anio)}
+              </option>
             ))}
-          </ul>
-        )}
-      </section>
+          </select>
+        </label>{' '}
+        <label>
+          Ciclo formativo
+          <br />
+          <input
+            type="text"
+            value={bcCicloFormativo}
+            onChange={(e) => setBcCicloFormativo(e.target.value)}
+            size={10}
+            maxLength={50}
+          />
+        </label>{' '}
+        <label>
+          Cuatrimestre
+          <br />
+          <select
+            value={bcCuatrimestre}
+            onChange={(e) => setBcCuatrimestre(e.target.value)}
+          >
+            <option value="1">1.er cuatrimestre</option>
+            <option value="2">2.º cuatrimestre</option>
+          </select>
+        </label>
+        <p>
+          <button type="submit" disabled={crearBloque.isPending}>
+            {crearBloque.isPending ? 'Creando…' : 'Crear bloque'}
+          </button>
+        </p>
+      </form>
+      {bloqueError !== null && (
+        <p role="alert" style={{ color: '#b00020' }}>
+          {bloqueError}
+        </p>
+      )}
+      {bloqueOk !== null && <p style={{ color: '#0a7a0a' }}>{bloqueOk}</p>}
 
-      <hr />
-      <section>
-        <h2>Programas anuales (materia + año)</h2>
-        <form onSubmit={onCrearPrograma}>
-          <label>
-            Materia
-            <br />
-            <select
-              value={progMateria}
-              onChange={(e) => setProgMateria(e.target.value)}
-            >
-              <option value="">elegí…</option>
-              {(materias.data ?? []).map((m) => (
-                <option key={m.id} value={String(m.id)}>
-                  {m.nombre}
-                </option>
-              ))}
-            </select>
-          </label>{' '}
-          <label>
-            Curso
-            <br />
-            <select value={progCurso} onChange={(e) => setProgCurso(e.target.value)}>
-              <option value="">elegí…</option>
-              {(cursos.data ?? []).map((c) => (
-                <option key={c.id} value={String(c.id)}>
-                  {String(c.numero)}
-                </option>
-              ))}
-            </select>
-          </label>{' '}
-          <label>
-            Ciclo lectivo
-            <br />
-            <select value={progCiclo} onChange={(e) => setProgCiclo(e.target.value)}>
-              <option value="">elegí…</option>
-              {(ciclos.data ?? []).map((c) => (
-                <option key={c.id} value={String(c.id)}>
-                  {String(c.anio)} ({c.estado})
-                </option>
-              ))}
-            </select>
-          </label>
-          <p>
-            <button type="submit" disabled={crearPrograma.isPending}>
-              {crearPrograma.isPending ? 'Creando…' : 'Crear programa'}
-            </button>
-          </p>
-        </form>
-        {progError !== null && (
-          <p role="alert" style={{ color: '#b00020' }}>
-            {progError}
-          </p>
-        )}
-        {progOk !== null && <p style={{ color: '#0a7a0a' }}>{progOk}</p>}
-        {programas.isError ? (
-          <p role="alert" style={{ color: '#b00020' }}>
-            {programas.error.message}
-          </p>
-        ) : (
-          <ul>
-            {(programas.data ?? []).map((p) => (
-              <li key={p.id} style={{ marginBottom: '0.3rem' }}>
-                <Link to="/programas/$id" params={{ id: String(p.id) }}>
-                  Programa {String(p.id)}
-                </Link>{' '}
-                — {nombreMateria.get(p.materiaId) ?? `materia ${String(p.materiaId)}`} ·
-                curso {numeroCurso.get(p.cursoId) ?? String(p.cursoId)} · ciclo{' '}
-                {anioCiclo.get(p.cicloLectivoId) ?? String(p.cicloLectivoId)}
-              </li>
+      {bloques.isError ? (
+        <p role="alert" style={{ color: '#b00020' }}>
+          {bloques.error.message}
+        </p>
+      ) : bloques.data === null ? (
+        <p>
+          Iniciá sesión para ver los bloques: <Link to="/login">Entrar</Link>
+        </p>
+      ) : (
+        <table style={{ borderCollapse: 'collapse', marginTop: '1rem' }}>
+          <thead>
+            <tr>
+              <th style={th}>Código</th>
+              <th style={th}>Nombre</th>
+              <th style={th}>Ciclo lectivo</th>
+              <th style={th}>Ciclo formativo</th>
+              <th style={th}>Cuatrimestre</th>
+              <th style={th} />
+            </tr>
+          </thead>
+          <tbody>
+            {(bloques.data ?? []).map((b) => (
+              <tr key={b.id}>
+                <td style={td}>{b.codigo}</td>
+                <td style={td}>{b.nombre}</td>
+                <td style={td}>
+                  {anioCiclo.get(b.cicloLectivoId) ?? String(b.cicloLectivoId)}
+                </td>
+                <td style={td}>{b.cicloFormativo}</td>
+                <td style={td}>
+                  {b.cuatrimestre === 1 ? '1º' : '2º'}
+                </td>
+                <td style={td}>
+                  <button
+                    type="button"
+                    disabled={eliminarBloque.isPending}
+                    onClick={() => {
+                      setBloqueError(null);
+                      setBloqueOk(null);
+                      eliminarBloque.mutate(b.id);
+                    }}
+                  >
+                    Eliminar
+                  </button>
+                </td>
+              </tr>
             ))}
-          </ul>
-        )}
-      </section>
-    </div>
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }
+
+const th: CSSProperties = {
+  textAlign: 'left',
+  border: '1px solid #ddd',
+  padding: '0.25rem 0.5rem',
+};
+const td: CSSProperties = {
+  border: '1px solid #ddd',
+  padding: '0.25rem 0.5rem',
+};

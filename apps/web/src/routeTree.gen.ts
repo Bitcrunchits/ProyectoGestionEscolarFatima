@@ -16,6 +16,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as MateriasRouteImport } from './routes/materias'
 import { Route as ClasesIdRouteImport } from './routes/clases.$id'
 import { Route as ComisionesIdRouteImport } from './routes/comisiones.$id'
+import { Route as ConfiguracionMateriasComisionIdRouteImport } from './routes/configuracion-materias.$comisionId'
 import { Route as ProgramasIdRouteImport } from './routes/programas.$id'
 
 const IndexRoute = IndexRouteImport.update({
@@ -53,6 +54,12 @@ const ComisionesIdRoute = ComisionesIdRouteImport.update({
   path: '/comisiones/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ConfiguracionMateriasComisionIdRoute =
+  ConfiguracionMateriasComisionIdRouteImport.update({
+    id: '/configuracion-materias/$comisionId',
+    path: '/configuracion-materias/$comisionId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ProgramasIdRoute = ProgramasIdRouteImport.update({
   id: '/programas/$id',
   path: '/programas/$id',
@@ -67,6 +74,7 @@ export interface FileRoutesByFullPath {
   '/materias': typeof MateriasRoute
   '/clases/$id': typeof ClasesIdRoute
   '/comisiones/$id': typeof ComisionesIdRoute
+  '/configuracion-materias/$comisionId': typeof ConfiguracionMateriasComisionIdRoute
   '/programas/$id': typeof ProgramasIdRoute
 }
 export interface FileRoutesByTo {
@@ -77,6 +85,7 @@ export interface FileRoutesByTo {
   '/materias': typeof MateriasRoute
   '/clases/$id': typeof ClasesIdRoute
   '/comisiones/$id': typeof ComisionesIdRoute
+  '/configuracion-materias/$comisionId': typeof ConfiguracionMateriasComisionIdRoute
   '/programas/$id': typeof ProgramasIdRoute
 }
 export interface FileRoutesById {
@@ -88,6 +97,7 @@ export interface FileRoutesById {
   '/materias': typeof MateriasRoute
   '/clases/$id': typeof ClasesIdRoute
   '/comisiones/$id': typeof ComisionesIdRoute
+  '/configuracion-materias/$comisionId': typeof ConfiguracionMateriasComisionIdRoute
   '/programas/$id': typeof ProgramasIdRoute
 }
 export interface FileRouteTypes {
@@ -100,6 +110,7 @@ export interface FileRouteTypes {
     | '/materias'
     | '/clases/$id'
     | '/comisiones/$id'
+    | '/configuracion-materias/$comisionId'
     | '/programas/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -110,6 +121,7 @@ export interface FileRouteTypes {
     | '/materias'
     | '/clases/$id'
     | '/comisiones/$id'
+    | '/configuracion-materias/$comisionId'
     | '/programas/$id'
   id:
     | '__root__'
@@ -120,6 +132,7 @@ export interface FileRouteTypes {
     | '/materias'
     | '/clases/$id'
     | '/comisiones/$id'
+    | '/configuracion-materias/$comisionId'
     | '/programas/$id'
   fileRoutesById: FileRoutesById
 }
@@ -131,6 +144,7 @@ export interface RootRouteChildren {
   MateriasRoute: typeof MateriasRoute
   ClasesIdRoute: typeof ClasesIdRoute
   ComisionesIdRoute: typeof ComisionesIdRoute
+  ConfiguracionMateriasComisionIdRoute: typeof ConfiguracionMateriasComisionIdRoute
   ProgramasIdRoute: typeof ProgramasIdRoute
 }
 
@@ -185,6 +199,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ComisionesIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/configuracion-materias/$comisionId': {
+      id: '/configuracion-materias/$comisionId'
+      path: '/configuracion-materias/$comisionId'
+      fullPath: '/configuracion-materias/$comisionId'
+      preLoaderRoute: typeof ConfiguracionMateriasComisionIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/programas/$id': {
       id: '/programas/$id'
       path: '/programas/$id'
@@ -203,6 +224,7 @@ const rootRouteChildren: RootRouteChildren = {
   MateriasRoute: MateriasRoute,
   ClasesIdRoute: ClasesIdRoute,
   ComisionesIdRoute: ComisionesIdRoute,
+  ConfiguracionMateriasComisionIdRoute: ConfiguracionMateriasComisionIdRoute,
   ProgramasIdRoute: ProgramasIdRoute,
 }
 export const routeTree = rootRouteImport

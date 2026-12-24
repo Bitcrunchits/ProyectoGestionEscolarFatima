@@ -39,7 +39,13 @@ function Materias() {
               </Link>
               {' '}
               — {m.area.nombre} · Curso {m.curso.numero} · División{' '}
-              {m.division.nombre} · Ciclo lectivo {m.cicloLectivo.anio}
+              {m.division.nombre} · Ciclo lectivo {m.cicloLectivo.anio} ·{' '}
+              <Link
+                to="/configuracion-materias/$comisionId"
+                params={{ comisionId: String(m.id) }}
+              >
+                Configuración de materias
+              </Link>
             </li>
           ))}
         </ul>
