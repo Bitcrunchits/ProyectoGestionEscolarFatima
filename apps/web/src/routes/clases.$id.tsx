@@ -159,6 +159,27 @@ function TomaAsistencia() {
               ? ` · ${clase.data.clase.actividadRealizada}`
               : ''}
           </p>
+          {(clase.data.clase.bloque !== null || clase.data.clase.unidad !== null) && (
+            <p style={{ color: '#333' }}>
+              {clase.data.clase.bloque !== null && (
+                <>
+                  Bloque {clase.data.clase.bloque.codigo} — {clase.data.clase.bloque.nombre}
+                </>
+              )}
+              {clase.data.clase.unidad !== null && (
+                <>
+                  {clase.data.clase.bloque !== null ? ' · ' : ''}
+                  Unidad {clase.data.clase.unidad.nombre}
+                </>
+              )}
+              {clase.data.clase.temas.length > 0 && (
+                <>
+                  {' · Temas: '}
+                  {clase.data.clase.temas.map((t) => t.nombre).join(', ')}
+                </>
+              )}
+            </p>
+          )}
           <p>
             <Link to="/comisiones/$id" params={{ id: String(clase.data.clase.comisionId) }}>
               ← Volver al curso

@@ -1,7 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ROLES } from '@fatima/shared';
-import { apiFetch, leerDetalleProblema, type UsuarioSesion } from '../lib/api';
+import { apiFetch, leerDetalleProblema } from '../lib/api';
+import { useSesion } from '../lib/consultas';
 
 export const Route = createFileRoute('/')({
   component: Inicio,
@@ -11,20 +12,7 @@ function Inicio() {
   const queryClient = useQueryClient();
 
   // `me` es la fuente de verdad de la sesión (cookies httpOnly; sin estado local).
-  const me = useQuery({
-    queryKey: ['me'],
-    queryFn: async (): Promise<UsuarioSesion | null> => {
-      const res = await apiFetch('/auth/me');
-      if (res.status === 401) {
-        return null; // sin sesión: se muestra el acceso al login
-      }
-      if (!res.ok) {
-        throw new Error(await leerDetalleProblema(res));
-      }
-      return ((await res.json()) as { usuario: UsuarioSesion }).usuario;
-    },
-    retry: false,
-  });
+  const me = useSesion();
 
   const logoutMutation = useMutation({
     mutationFn: async () => {
@@ -76,9 +64,13 @@ function Inicio() {
             <p>
               <Link to="/materias">Mis materias</Link>
             </p>
+          ) : me.data.rol === ROLES.PRECEPTORIA || me.data.rol === ROLES.ADMIN ? (
+            <p>
+              <Link to="/configuracion">Configuración de materias</Link>
+            </p>
           ) : (
             <p style={{ color: '#555' }}>
-              Pantallas de Preceptoría: próximamente.
+              Pantallas de {me.data.rol}: próximamente.
             </p>
           )}
           <p>

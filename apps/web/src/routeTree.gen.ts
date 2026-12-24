@@ -11,10 +11,12 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CambiarContrasenaRouteImport } from './routes/cambiar-contrasena'
+import { Route as ConfiguracionRouteImport } from './routes/configuracion'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MateriasRouteImport } from './routes/materias'
 import { Route as ClasesIdRouteImport } from './routes/clases.$id'
 import { Route as ComisionesIdRouteImport } from './routes/comisiones.$id'
+import { Route as ProgramasIdRouteImport } from './routes/programas.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -24,6 +26,11 @@ const IndexRoute = IndexRouteImport.update({
 const CambiarContrasenaRoute = CambiarContrasenaRouteImport.update({
   id: '/cambiar-contrasena',
   path: '/cambiar-contrasena',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConfiguracionRoute = ConfiguracionRouteImport.update({
+  id: '/configuracion',
+  path: '/configuracion',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -46,66 +53,85 @@ const ComisionesIdRoute = ComisionesIdRouteImport.update({
   path: '/comisiones/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProgramasIdRoute = ProgramasIdRouteImport.update({
+  id: '/programas/$id',
+  path: '/programas/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
+  '/configuracion': typeof ConfiguracionRoute
   '/login': typeof LoginRoute
   '/materias': typeof MateriasRoute
   '/clases/$id': typeof ClasesIdRoute
   '/comisiones/$id': typeof ComisionesIdRoute
+  '/programas/$id': typeof ProgramasIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
+  '/configuracion': typeof ConfiguracionRoute
   '/login': typeof LoginRoute
   '/materias': typeof MateriasRoute
   '/clases/$id': typeof ClasesIdRoute
   '/comisiones/$id': typeof ComisionesIdRoute
+  '/programas/$id': typeof ProgramasIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
+  '/configuracion': typeof ConfiguracionRoute
   '/login': typeof LoginRoute
   '/materias': typeof MateriasRoute
   '/clases/$id': typeof ClasesIdRoute
   '/comisiones/$id': typeof ComisionesIdRoute
+  '/programas/$id': typeof ProgramasIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/cambiar-contrasena'
+    | '/configuracion'
     | '/login'
     | '/materias'
     | '/clases/$id'
     | '/comisiones/$id'
+    | '/programas/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/cambiar-contrasena'
+    | '/configuracion'
     | '/login'
     | '/materias'
     | '/clases/$id'
     | '/comisiones/$id'
+    | '/programas/$id'
   id:
     | '__root__'
     | '/'
     | '/cambiar-contrasena'
+    | '/configuracion'
     | '/login'
     | '/materias'
     | '/clases/$id'
     | '/comisiones/$id'
+    | '/programas/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CambiarContrasenaRoute: typeof CambiarContrasenaRoute
+  ConfiguracionRoute: typeof ConfiguracionRoute
   LoginRoute: typeof LoginRoute
   MateriasRoute: typeof MateriasRoute
   ClasesIdRoute: typeof ClasesIdRoute
   ComisionesIdRoute: typeof ComisionesIdRoute
+  ProgramasIdRoute: typeof ProgramasIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -122,6 +148,13 @@ declare module '@tanstack/react-router' {
       path: '/cambiar-contrasena'
       fullPath: '/cambiar-contrasena'
       preLoaderRoute: typeof CambiarContrasenaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/configuracion': {
+      id: '/configuracion'
+      path: '/configuracion'
+      fullPath: '/configuracion'
+      preLoaderRoute: typeof ConfiguracionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -152,16 +185,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ComisionesIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/programas/$id': {
+      id: '/programas/$id'
+      path: '/programas/$id'
+      fullPath: '/programas/$id'
+      preLoaderRoute: typeof ProgramasIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CambiarContrasenaRoute: CambiarContrasenaRoute,
+  ConfiguracionRoute: ConfiguracionRoute,
   LoginRoute: LoginRoute,
   MateriasRoute: MateriasRoute,
   ClasesIdRoute: ClasesIdRoute,
   ComisionesIdRoute: ComisionesIdRoute,
+  ProgramasIdRoute: ProgramasIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

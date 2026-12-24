@@ -66,6 +66,13 @@ export interface ClaseItem {
   numero: number;
   fecha: string;
   duracionEfectiva: number | null;
+  // S3: vínculo con el programa de la comisión (null si la clase no declara).
+  programaBloqueId: number | null;
+  unidadId: number | null;
+  bloque: { id: number; codigo: string; nombre: string } | null;
+  unidad: { id: number; nombre: string } | null;
+  /** Etiquetas de temas de la clase (DER §3, columna Temas). */
+  temas: Array<{ id: number; nombre: string; origen: string }>;
   actividadRealizada: string | null;
   observaciones: string | null;
   firma: boolean;
@@ -119,3 +126,89 @@ export type EstadoAsistencia = {
   cuentaComoFalta: boolean;
   computoPendiente: boolean;
 };
+
+/* ── Tipos del programa (S1-S4, T3/T4) ───────────────────────────────── */
+
+/** Bloque de contenidos del catálogo (S1, GET /bloques-contenido). */
+export interface BloqueContenidoItem {
+  id: number;
+  cicloLectivoId: number;
+  cicloFormativo: string;
+  cuatrimestre: number;
+  codigo: string;
+  nombre: string;
+}
+
+/** Tema dentro de una unidad del programa (S4). */
+export interface TemaCatalogo {
+  id: number;
+  nombre: string;
+  numeroJerarquia: number | null;
+}
+
+/** Unidad de un bloque habilitado, con sus temas (S4, DER §6). */
+export interface UnidadCatalogo {
+  id: number;
+  nombre: string;
+  letraJerarquia: string | null;
+  temas: TemaCatalogo[];
+}
+
+/** Bloque habilitado del programa de la comisión (S4, GET /comisiones/:id/programa). */
+export interface BloqueCatalogo {
+  id: number;
+  codigo: string;
+  nombre: string;
+  cuatrimestre: number;
+  unidades: UnidadCatalogo[];
+}
+
+/** Catálogo de programa de una comisión (S4): selects dependientes del libro de aula. */
+export interface ProgramaComision {
+  programa: { id: number } | null;
+  bloques: BloqueCatalogo[];
+}
+
+/** Programa anual compartido por materia+año (S2, ADR 0011). */
+export interface ProgramaAnualItem {
+  id: number;
+  materiaId: number;
+  cursoId: number;
+  cicloLectivoId: number;
+  versionReferencia: string | null;
+  confirmado: boolean;
+}
+
+/** Jerarquía programa_bloque → unidad → tema del detalle (S2, GET /programas/:id). */
+export interface DetallePrograma {
+  programa: ProgramaAnualItem;
+  bloques: Array<{
+    id: number;
+    orden: number;
+    bloqueContenido: BloqueContenidoItem;
+    unidades: Array<{
+      id: number;
+      nombre: string;
+      letraJerarquia: string | null;
+      orden: number;
+      temas: Array<{ id: number; nombre: string; numeroJerarquia: number | null; orden: number }>;
+    }>;
+  }>;
+}
+
+/** Catálogos de estructura para los selects de configuración (S1). */
+export interface CicloLectivoItem {
+  id: number;
+  anio: number;
+  estado: string;
+}
+export interface MateriaItem {
+  id: number;
+  areaId: number;
+  nombre: string;
+}
+export interface CursoItem {
+  id: number;
+  cicloFormativoId: number;
+  numero: number;
+}
