@@ -1,10 +1,15 @@
 import { Module } from '@nestjs/common';
-import { ClasesController, ComisionClasesController, MeController } from './curso.controllers';
+import {
+  ClasesController,
+  ComisionClasesController,
+  ComisionProgramaController,
+  MeController,
+} from './curso.controllers';
 import { CursoService } from './curso.service';
 
-/** S3/S4: mis materias, clases y asistencia (DER §2-§3). */
+/** S3/S4: mis materias, clases, asistencia y catálogo de programa (DER §2-§3). */
 @Module({
-  controllers: [MeController, ComisionClasesController, ClasesController],
+  controllers: [MeController, ComisionClasesController, ComisionProgramaController, ClasesController],
   providers: [CursoService],
 })
 export class CursoModule {}
