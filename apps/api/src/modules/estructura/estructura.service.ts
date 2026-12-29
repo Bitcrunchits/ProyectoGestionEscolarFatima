@@ -1,5 +1,5 @@
 import { ConflictException, Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, ne, sql } from 'drizzle-orm';
 import { DB } from '../../db/db.module';
 import type { Database } from '../../db/client';
 import {
@@ -13,7 +13,9 @@ import {
   estadoAsistencia,
   materia,
   turno,
+  usuario,
 } from '../../db/schema';
+import type { Rol } from '@fatima/shared';
 import { CrudTabla } from '../../common/crud';
 import { hoyISO } from '../../common/fechas';
 
@@ -59,6 +61,114 @@ export class EstructuraService {
    */
   vigenciaPorDefecto(vigenciaDesde?: string): string {
     return vigenciaDesde ?? hoyISO();
+  }
+
+  /**
+   * S3 (preceptoria-y-edicion): usuarios activos por rol (para el select de
+   * docentes de la pantalla de asignaciones). Campos mínimos, sin hash ni
+   * flags de credenciales. rol opcional: sin filtro trae todos los activos.
+   */
+  async listarUsuarios(
+    page: number,
+    pageSize: number,
+    rol?: Rol,
+  ): Promise<{
+    data: Array<{
+      id: number;
+      dni: string;
+      nombre: string;
+      apellido: string;
+      rol: string;
+      activo: boolean;
+    }>;
+    total: number;
+  }> {
+    const condiciones = [eq(usuario.activo, true)];
+    if (rol !== undefined) {
+      condiciones.push(eq(usuario.rol, rol));
+    }
+    const data = await this.db
+      .select({
+        id: usuario.id,
+        dni: usuario.dni,
+        nombre: usuario.nombre,
+        apellido: usuario.apellido,
+        rol: usuario.rol,
+        activo: usuario.activo,
+      })
+      .from(usuario)
+      .where(and(...condiciones))
+      .orderBy(asc(usuario.id))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize);
+    const [conteo] = await this.db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(usuario)
+      .where(and(...condiciones));
+    return { data, total: conteo?.total ?? 0 };
+  }
+
+  /**
+   * S3 (preceptoria-y-edicion): comisiones con materia y división unidas
+   * (nombre legible) para la pantalla de asignaciones de Preceptoría.
+   */
+  async listarComisiones(
+    page: number,
+    pageSize: number,
+  ): Promise<{
+    data: Array<{
+      id: number;
+      materiaId: number;
+      divisionId: number;
+      materia: { id: number; nombre: string };
+      division: { id: number; nombre: string };
+    }>;
+    total: number;
+  }> {
+    const data = await this.db
+      .select({
+        id: comision.id,
+        materiaId: comision.materiaId,
+        divisionId: comision.divisionId,
+        materia: { id: materia.id, nombre: materia.nombre },
+        division: { id: division.id, nombre: division.nombre },
+      })
+      .from(comision)
+      .innerJoin(materia, eq(comision.materiaId, materia.id))
+      .innerJoin(division, eq(comision.divisionId, division.id))
+      .orderBy(asc(comision.id))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize);
+    const [conteo] = await this.db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(comision);
+    return { data, total: conteo?.total ?? 0 };
+  }
+
+  /**
+   * S3 (preceptoria-y-edicion): asignaciones docentes, filtrable por
+   * comisión (para mostrar el docente de cada comisión en la pantalla de
+   * asignaciones).
+   */
+  async listarAsignacionesDocente(
+    page: number,
+    pageSize: number,
+    comisionId?: number,
+  ): Promise<{ data: Array<typeof asignacionDocente.$inferSelect>; total: number }> {
+    const condiciones =
+      comisionId === undefined ? [] : [eq(asignacionDocente.comisionId, comisionId)];
+    const data = await this.db
+      .select()
+      .from(asignacionDocente)
+      .where(condiciones.length > 0 ? and(...condiciones) : undefined)
+      .orderBy(asc(asignacionDocente.id))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize);
+    const [conteo] = await this.db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(asignacionDocente)
+      .where(condiciones.length > 0 ? and(...condiciones) : undefined);
+    return { data, total: conteo?.total ?? 0 };
   }
 
   /**

@@ -8,6 +8,7 @@ import { EstructuraService } from './estructura.service';
 import {
   actualizarAreaSchema,
   actualizarAsignacionDocenteSchema,
+  asignacionDocenteFiltrosSchema,
   actualizarCicloFormativoSchema,
   actualizarCicloLectivoSchema,
   actualizarComisionSchema,
@@ -24,6 +25,7 @@ import {
   crearDivisionSchema,
   crearMateriaSchema,
   crearTurnoSchema,
+  usuariosFiltrosSchema,
 } from './estructura.dto';
 
 /**
@@ -309,15 +311,42 @@ export class MateriasController {
   }
 }
 
+/**
+ * S3 (preceptoria-y-edicion): catálogo de usuarios activos por rol para el
+ * select de docentes de la pantalla de asignaciones. Solo Preceptoría/Admin
+ * (el listado de personas no es público); sin hash ni flags de credenciales.
+ */
+const LECTURA_USUARIOS = [ROLES.ADMIN, ROLES.PRECEPTORIA] as const;
+
+@ApiTags('Estructura')
+@Controller('usuarios')
+export class UsuariosController {
+  constructor(private readonly estructura: EstructuraService) {}
+
+  @Roles(...LECTURA_USUARIOS)
+  @Get()
+  async listar(@Query() query: Record<string, unknown> | undefined) {
+    const { page, pageSize } = parsearPaginacion(query);
+    const filtros = parsearDto(usuariosFiltrosSchema, query ?? {});
+    const { data, total } = await this.estructura.listarUsuarios(
+      page,
+      pageSize,
+      filtros.rol,
+    );
+    return pagina(data, page, pageSize, total);
+  }
+}
+
 @ApiTags('Estructura')
 @Controller('comisiones')
 export class ComisionesController {
   constructor(private readonly estructura: EstructuraService) {}
 
+  /** S3: con materia y división unidas (nombre legible para Asignaciones). */
   @Get()
   async listar(@Query() query: Record<string, unknown> | undefined) {
     const { page, pageSize } = parsearPaginacion(query);
-    const { data, total } = await this.estructura.comisiones.listar(page, pageSize);
+    const { data, total } = await this.estructura.listarComisiones(page, pageSize);
     return pagina(data, page, pageSize, total);
   }
 
@@ -384,10 +413,16 @@ export class EstadosAsistenciaController {
 export class AsignacionesDocenteController {
   constructor(private readonly estructura: EstructuraService) {}
 
+  /** S3: filtrable por comisión (docente de cada comisión en Asignaciones). */
   @Get()
   async listar(@Query() query: Record<string, unknown> | undefined) {
     const { page, pageSize } = parsearPaginacion(query);
-    const { data, total } = await this.estructura.asignacionesDocente.listar(page, pageSize);
+    const filtros = parsearDto(asignacionDocenteFiltrosSchema, query ?? {});
+    const { data, total } = await this.estructura.listarAsignacionesDocente(
+      page,
+      pageSize,
+      filtros.comisionId,
+    );
     return pagina(data, page, pageSize, total);
   }
 

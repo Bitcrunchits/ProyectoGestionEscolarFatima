@@ -12,6 +12,7 @@ import {
   EstadosAsistenciaController,
   MateriasController,
   TurnosController,
+  UsuariosController,
 } from './estructura.controllers';
 
 /** S1: datos maestros de estructura (ADR 0009/0010). */
@@ -28,6 +29,7 @@ import {
     AsignacionesDocenteController,
     EstadosAsistenciaController,
     CicloActivoController,
+    UsuariosController,
   ],
   providers: [EstructuraService],
 })

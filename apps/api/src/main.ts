@@ -49,6 +49,7 @@ async function bootstrap(): Promise<void> {
     .addTag('Legajos')
     .addTag('Curso')
     .addTag('Programa')
+    .addTag('Horario')
     .build();
   const document = SwaggerModule.createDocument(app, config);
   if (env.NODE_ENV === 'development') {

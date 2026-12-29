@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ROLES_LIST } from '@fatima/shared';
 
 /**
  * DTOs zod del módulo estructura (S1, ADR 0014: camelCase en JSON, validación
@@ -106,3 +107,21 @@ export const actualizarAsignacionDocenteSchema = z
     (v) => v.vigenciaHasta == null || v.vigenciaDesde == null || v.vigenciaHasta >= v.vigenciaDesde,
     { message: 'vigenciaHasta no puede ser anterior a vigenciaDesde', path: ['vigenciaHasta'] },
   );
+
+/** S3 (preceptoria-y-edicion): filtro por comisión del listado de asignaciones. */
+export const asignacionDocenteFiltrosSchema = z.object({
+  comisionId: idPositivo('comisionId').optional(),
+});
+
+/**
+ * S3 (preceptoria-y-edicion): listado de usuarios activos por rol para el
+ * select de docentes de la pantalla de asignaciones. rol opcional; inválido
+ * → 400 problem+json con detalle por campo.
+ */
+export const usuariosFiltrosSchema = z.object({
+  rol: z
+    .enum(ROLES_LIST, {
+      error: `rol debe ser uno de: ${ROLES_LIST.join(', ')}`,
+    })
+    .optional(),
+});
