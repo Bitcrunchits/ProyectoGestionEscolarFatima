@@ -18,7 +18,7 @@ import { hoyISO } from '../../common/fechas';
 import type { UsuarioAutenticado } from '../auth/auth.constants';
 import { CursoService } from '../curso/curso.service';
 import { SaberesService } from './saberes.service';
-import type { EstadoSeguimiento, RegistrarSeguimiento } from './saberes.dto';
+import type { EstadoSeguimiento, OrigenEvidencia, RegistrarSeguimiento } from './saberes.dto';
 
 /** Tipo del cliente dentro de una transacción Drizzle (mismos builders). */
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -89,50 +89,14 @@ export class SeguimientoService {
         // Historial (invariante 3): el vigente anterior pasa a vigente=false
         // conservando su fila y su evidencia; el nuevo estado es una fila
         // nueva (rastro completo de transiciones).
-        await tx
-          .update(seguimientoSaber)
-          .set({ vigente: false, updatedAt: new Date() })
-          .where(
-            and(
-              eq(seguimientoSaber.matriculaId, data.matriculaId),
-              eq(seguimientoSaber.comisionSaberId, data.comisionSaberId),
-              eq(seguimientoSaber.vigente, true),
-            ),
-          );
-
-        const ahora = new Date();
-        const [nuevo] = await tx
-          .insert(seguimientoSaber)
-          .values({
-            matriculaId: data.matriculaId,
-            comisionSaberId: data.comisionSaberId,
-            estado: data.estado,
-            fecha: ahora,
-            docenteId: usuario.id,
-            vigente: true,
-          })
-          .returning();
-        // returning() de un INSERT simple siempre trae una fila.
-        const fila = nuevo as typeof seguimientoSaber.$inferSelect;
-
-        let evidenciaId: number | null = null;
-        if (data.evidencia !== undefined) {
-          const [evidencia] = await tx
-            .insert(evidenciaSaber)
-            .values({
-              seguimientoId: fila.id,
-              origenTipo: data.evidencia.origenTipo,
-              origenId: data.evidencia.origenId ?? 0,
-              fecha: ahora,
-              resultado: data.evidencia.resultado ?? '',
-            })
-            .returning();
-          evidenciaId = (evidencia as typeof evidenciaSaber.$inferSelect).id;
-          await tx
-            .update(seguimientoSaber)
-            .set({ evidenciaId, updatedAt: ahora })
-            .where(eq(seguimientoSaber.id, fila.id));
-        }
+        const { seguimiento: fila, evidenciaId } = await this.aplicarTransicion(
+          tx,
+          usuario.id,
+          data.matriculaId,
+          data.comisionSaberId,
+          data.estado,
+          data.evidencia,
+        );
 
         return {
           id: fila.id,
@@ -148,6 +112,78 @@ export class SeguimientoService {
     } catch (error) {
       traducirErrorPg(error);
     }
+  }
+
+  /**
+   * Núcleo reutilizable de la transición del estado vigente de (matrícula,
+   * comision_saber) — historial + fila nueva + evidencia opcional (DER §6,
+   * invariante 3, seguimiento_saber_vigente_uq). Público: el módulo
+   * registros lo reutiliza para que el guardado de una celda de la
+   * planilla (nota + marcas de saberes) suceda TODO dentro de UNA
+   * transacción (S3 de registros-matriz). Quien llama ya validó matrícula
+   * y pertenencia del comision_saber; el cliente debe ser una transacción
+   * Drizzle o la conexión raíz.
+   */
+  async aplicarTransicion(
+    cliente: Cliente,
+    docenteId: number,
+    matriculaId: number,
+    comisionSaberId: number,
+    estado: EstadoSeguimiento,
+    evidencia?: { origenTipo: OrigenEvidencia; origenId?: number; resultado?: string },
+  ): Promise<{
+    seguimiento: typeof seguimientoSaber.$inferSelect;
+    evidenciaId: number | null;
+  }> {
+    // Historial (invariante 3): el vigente anterior pasa a vigente=false
+    // conservando su fila y su evidencia; el nuevo estado es una fila
+    // nueva (rastro completo de transiciones).
+    await cliente
+      .update(seguimientoSaber)
+      .set({ vigente: false, updatedAt: new Date() })
+      .where(
+        and(
+          eq(seguimientoSaber.matriculaId, matriculaId),
+          eq(seguimientoSaber.comisionSaberId, comisionSaberId),
+          eq(seguimientoSaber.vigente, true),
+        ),
+      );
+
+    const ahora = new Date();
+    const [nuevo] = await cliente
+      .insert(seguimientoSaber)
+      .values({
+        matriculaId,
+        comisionSaberId,
+        estado,
+        fecha: ahora,
+        docenteId,
+        vigente: true,
+      })
+      .returning();
+    // returning() de un INSERT simple siempre trae una fila.
+    const fila = nuevo as typeof seguimientoSaber.$inferSelect;
+
+    let evidenciaId: number | null = null;
+    if (evidencia !== undefined) {
+      const [evid] = await cliente
+        .insert(evidenciaSaber)
+        .values({
+          seguimientoId: fila.id,
+          origenTipo: evidencia.origenTipo,
+          origenId: evidencia.origenId ?? 0,
+          fecha: ahora,
+          resultado: evidencia.resultado ?? '',
+        })
+        .returning();
+      evidenciaId = (evid as typeof evidenciaSaber.$inferSelect).id;
+      await cliente
+        .update(seguimientoSaber)
+        .set({ evidenciaId, updatedAt: ahora })
+        .where(eq(seguimientoSaber.id, fila.id));
+    }
+
+    return { seguimiento: fila, evidenciaId };
   }
 
   /**

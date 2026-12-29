@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  date,
   foreignKey,
   index,
   integer,
@@ -15,7 +16,7 @@ import {
 import { timestamps } from './common';
 import { comision } from './comision';
 import { matricula } from './legajo';
-import { comisionSaber } from './programa';
+import { comisionSaber, programaBloque } from './programa';
 import { usuario } from './usuarios';
 
 export const loteImportacionNotas = pgTable('lote_importacion_notas', {
@@ -53,6 +54,13 @@ export const columnaNota = pgTable(
     escala: text('escala'),
     periodo: text('periodo'),
     orden: integer('orden').notNull().default(0),
+    // Registros (DER §4, CB1): fecha de la evaluación y etiqueta al bloque
+    // del cuatrimestre del programa de la comisión (S1 de
+    // saberes-y-trayectoria: la evaluación se etiqueta al bloque).
+    fecha: date('fecha', { mode: 'string' }).notNull(),
+    programaBloqueId: integer('programa_bloque_id')
+      .notNull()
+      .references(() => programaBloque.id, { onDelete: 'restrict' }),
     ...timestamps(),
   },
   (t) => [

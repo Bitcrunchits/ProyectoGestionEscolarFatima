@@ -35,5 +35,6 @@ import {
     ComisionTrayectoriaController,
   ],
   providers: [SaberesService, SeguimientoService],
+  exports: [SaberesService, SeguimientoService],
 })
 export class SaberesModule {}

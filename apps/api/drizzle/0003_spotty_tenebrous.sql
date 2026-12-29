@@ -1,0 +1,3 @@
+ALTER TABLE "columna_nota" ADD COLUMN "fecha" date NOT NULL;--> statement-breakpoint
+ALTER TABLE "columna_nota" ADD COLUMN "programa_bloque_id" integer NOT NULL;--> statement-breakpoint
+ALTER TABLE "columna_nota" ADD CONSTRAINT "columna_nota_programa_bloque_id_programa_bloque_id_fk" FOREIGN KEY ("programa_bloque_id") REFERENCES "public"."programa_bloque"("id") ON DELETE restrict ON UPDATE no action;

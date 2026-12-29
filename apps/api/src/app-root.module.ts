@@ -14,6 +14,7 @@ import { CursoModule } from './modules/curso/curso.module';
 import { ProgramaModule } from './modules/programa/programa.module';
 import { SaberesModule } from './modules/saberes/saberes.module';
 import { HorarioModule } from './modules/horario/horario.module';
+import { RegistrosModule } from './modules/registros/registros.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { RolesGuard } from './modules/auth/guards/roles.guard';
 import { OriginGuard } from './modules/auth/guards/origin.guard';
@@ -48,6 +49,7 @@ import { OriginGuard } from './modules/auth/guards/origin.guard';
     ProgramaModule,
     SaberesModule,
     HorarioModule,
+    RegistrosModule,
   ],
   providers: [
     ProblemDetailsFilter,
