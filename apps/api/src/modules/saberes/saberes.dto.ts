@@ -75,3 +75,35 @@ export const registrarSeguimientoSchema = z.object({
     .optional(),
 });
 export type RegistrarSeguimiento = z.infer<typeof registrarSeguimientoSchema>;
+
+/** Orígenes de una propuesta de saber (T3/S6, DER §5 «Proponer saber»). */
+export const ORIGENES_PROPUESTA = ['libro_aula', 'registros'] as const;
+export type OrigenPropuesta = (typeof ORIGENES_PROPUESTA)[number];
+
+/**
+ * T3 (S6, DER §5): propuesta de saber desde el libro de aula o los
+ * Registros. El tema es opcional; el programa anual lo deriva el servicio
+ * del programa de la comisión (materia+año+ciclo, ADR 0011).
+ */
+export const crearPropuestaSchema = z.object({
+  texto: textoSaber,
+  temaId: idPositivo('temaId').optional(),
+  origen: z.enum(ORIGENES_PROPUESTA, {
+    error: `origen debe ser uno de: ${ORIGENES_PROPUESTA.join(', ')}`,
+  }),
+});
+export type CrearPropuesta = z.infer<typeof crearPropuestaSchema>;
+
+/**
+ * T3 (S6): revisión de la propuesta en Configuración de materias — alta
+ * como saber nuevo (requiere la unidad destino) o vínculo con un saber
+ * existente del mismo programa (requiere saberId).
+ */
+export const resolverPropuestaSchema = z.object({
+  accion: z.enum(['vincular', 'crear'], {
+    error: 'accion debe ser vincular o crear',
+  }),
+  saberId: idPositivo('saberId').optional(),
+  unidadId: idPositivo('unidadId').optional(),
+});
+export type ResolverPropuesta = z.infer<typeof resolverPropuestaSchema>;

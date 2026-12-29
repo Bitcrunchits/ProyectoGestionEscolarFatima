@@ -1,6 +1,10 @@
 import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
+  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { and, asc, eq, sql } from 'drizzle-orm';
@@ -11,15 +15,23 @@ import {
   comisionSaber,
   programaAnual,
   programaBloque,
+  propuestaSaber,
   saber,
+  tema,
   unidad,
+  usuario as usuarioTabla,
 } from '../../db/schema';
 import { CrudTabla } from '../../common/crud';
 import { traducirErrorPg } from '../../common/db-errors';
 import type { UsuarioAutenticado } from '../auth/auth.constants';
 import { CursoService } from '../curso/curso.service';
 import { ProgramaService } from '../programa/programa.service';
-import type { ActualizarSaber, CrearSaber } from './saberes.dto';
+import type {
+  ActualizarSaber,
+  CrearPropuesta,
+  CrearSaber,
+  ResolverPropuesta,
+} from './saberes.dto';
 
 /** Tipo del cliente dentro de una transacción Drizzle (mismos builders). */
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -72,7 +84,7 @@ export class SaberesService {
   ): Promise<typeof saber.$inferSelect> {
     const prog = await this.programa.programaDeUnidad(unidadId);
     await this.programa.exigirDuenoPrograma(usuario, prog);
-    const identificador = await this.siguienteIdentificador();
+    const identificador = await this.siguienteIdentificador(this.db);
     try {
       const [nuevo] = await this.db
         .insert(saber)
@@ -141,17 +153,11 @@ export class SaberesService {
     await this.programa.exigirDuenoPrograma(usuario, prog);
 
     if (data.unidadId !== undefined) {
-      const [unidadDestino] = await this.db
-        .select({ id: unidad.id })
-        .from(unidad)
-        .innerJoin(programaBloque, eq(unidad.programaBloqueId, programaBloque.id))
-        .where(and(eq(unidad.id, data.unidadId), eq(programaBloque.programaAnualId, actual.programaAnualId)))
-        .limit(1);
-      if (unidadDestino === undefined) {
-        throw new UnprocessableEntityException(
-          `la unidad ${String(data.unidadId)} no pertenece al programa anual del saber`,
-        );
-      }
+      await this.exigirUnidadDePrograma(
+        data.unidadId,
+        actual.programaAnualId,
+        `la unidad ${String(data.unidadId)} no pertenece al programa anual del saber`,
+      );
     }
 
     const cambios: Partial<typeof saber.$inferInsert> = {};
@@ -207,19 +213,8 @@ export class SaberesService {
    * nada que provisionar (devuelve null).
    */
   async asegurarComisionSaber(cliente: Cliente, comisionId: number): Promise<number | null> {
-    const ctx = await this.curso.contextoComision(comisionId);
-    const [prog] = await cliente
-      .select({ id: programaAnual.id })
-      .from(programaAnual)
-      .where(
-        and(
-          eq(programaAnual.materiaId, ctx.materiaId),
-          eq(programaAnual.cursoId, ctx.cursoId),
-          eq(programaAnual.cicloLectivoId, ctx.cicloLectivoId),
-        ),
-      )
-      .limit(1);
-    if (prog === undefined) {
+    const prog = await this.programaAnualDeComision(comisionId);
+    if (prog === null) {
       return null;
     }
 
@@ -281,14 +276,210 @@ export class SaberesService {
       );
   }
 
+  /* ── T3 (S6, DER §5 «Proponer saber») ────────────────────────────── */
+
+  /**
+   * T3 (S6): el docente de la comisión propone un saber desde el libro de
+   * aula o los Registros. programa_anual_id se deriva del programa de la
+   * comisión (materia+año+ciclo, ADR 0011); el tema es opcional y, si vino,
+   * debe pertenecer a ese programa (422). Nace en estado 'pendiente'
+   * (default de la base); la revisión la hace el dueño del programa en
+   * Configuración de materias (resolverPropuesta).
+   */
+  async crearPropuesta(
+    usuario: UsuarioAutenticado,
+    comisionId: number,
+    data: CrearPropuesta,
+  ): Promise<typeof propuestaSaber.$inferSelect> {
+    const com = await this.curso.comisionO404(comisionId);
+    if (!(await this.curso.docenteDeComision(this.db, usuario.id, comisionId))) {
+      throw new ForbiddenException('No dictás esta comisión');
+    }
+
+    const prog = await this.programaAnualDeComision(comisionId);
+    if (prog === null) {
+      throw new UnprocessableEntityException(
+        `la comisión ${String(comisionId)} no tiene programa anual cargado para su materia y año`,
+      );
+    }
+
+    if (data.temaId !== undefined) {
+      const [temaOk] = await this.db
+        .select({ id: tema.id })
+        .from(tema)
+        .innerJoin(unidad, eq(tema.unidadId, unidad.id))
+        .innerJoin(programaBloque, eq(unidad.programaBloqueId, programaBloque.id))
+        .where(and(eq(tema.id, data.temaId), eq(programaBloque.programaAnualId, prog.id)))
+        .limit(1);
+      if (temaOk === undefined) {
+        throw new UnprocessableEntityException(
+          `el tema ${String(data.temaId)} no pertenece al programa anual de la comisión`,
+        );
+      }
+    }
+
+    try {
+      const [nueva] = await this.db
+        .insert(propuestaSaber)
+        .values({
+          programaAnualId: prog.id,
+          temaId: data.temaId ?? null,
+          texto: data.texto,
+          autorId: usuario.id,
+          origen: data.origen,
+        })
+        .returning();
+      // returning() de un INSERT simple siempre trae una fila.
+      return nueva as typeof propuestaSaber.$inferSelect;
+    } catch (error) {
+      traducirErrorPg(error);
+    }
+  }
+
+  /**
+   * T3 (S6): propuestas del programa anual (pendientes y resueltas) para la
+   * revisión en Configuración de materias — solo el docente dueño del
+   * programa (o ADMIN). Incluye autor, tema y saber vinculado/creado.
+   */
+  async listarPropuestas(
+    usuario: UsuarioAutenticado,
+    programaId: number,
+  ): Promise<PropuestaSaberVista[]> {
+    const prog = await this.programa.programaO404(programaId);
+    await this.programa.exigirDuenoPrograma(usuario, prog);
+
+    const filas = await this.db
+      .select({
+        id: propuestaSaber.id,
+        texto: propuestaSaber.texto,
+        origen: propuestaSaber.origen,
+        estadoRevision: propuestaSaber.estadoRevision,
+        autorId: usuarioTabla.id,
+        autorNombre: usuarioTabla.nombre,
+        autorApellido: usuarioTabla.apellido,
+        temaId: propuestaSaber.temaId,
+        temaNombre: tema.nombre,
+        saberId: propuestaSaber.saberId,
+        saberIdentificador: saber.identificadorEstable,
+        createdAt: propuestaSaber.createdAt,
+      })
+      .from(propuestaSaber)
+      .innerJoin(usuarioTabla, eq(propuestaSaber.autorId, usuarioTabla.id))
+      .leftJoin(tema, eq(propuestaSaber.temaId, tema.id))
+      .leftJoin(saber, eq(propuestaSaber.saberId, saber.id))
+      .where(eq(propuestaSaber.programaAnualId, programaId))
+      .orderBy(asc(propuestaSaber.id));
+
+    return filas.map((f) => ({
+      id: f.id,
+      texto: f.texto,
+      origen: f.origen,
+      estadoRevision: f.estadoRevision,
+      autor: { id: f.autorId, nombre: f.autorNombre, apellido: f.autorApellido },
+      temaId: f.temaId,
+      temaNombre: f.temaNombre,
+      saberId: f.saberId,
+      saberIdentificadorEstable: f.saberIdentificador,
+      createdAt: f.createdAt,
+    }));
+  }
+
+  /**
+   * T3 (S6): revisión de la propuesta por el dueño del programa (o ADMIN) —
+   * el bucle «Proponer saber» del DER §5: dar de alta el saber nuevo
+   * (accion 'crear', exige la unidad destino del MISMO programa) o vincular
+   * un saber existente del programa (accion 'vincular', exige saberId). En
+   * ambos casos la propuesta queda 'incorporada' con saber_id cargado. Solo
+   * se resuelven propuestas pendientes (409 si ya fue resuelta).
+   */
+  async resolverPropuesta(
+    usuario: UsuarioAutenticado,
+    propuestaId: number,
+    data: ResolverPropuesta,
+  ): Promise<typeof propuestaSaber.$inferSelect> {
+    const [prop] = await this.db
+      .select()
+      .from(propuestaSaber)
+      .where(eq(propuestaSaber.id, propuestaId))
+      .limit(1);
+    if (prop === undefined) {
+      throw new NotFoundException(`propuesta de saber ${String(propuestaId)} no encontrada`);
+    }
+    const prog = await this.programa.programaO404(prop.programaAnualId);
+    await this.programa.exigirDuenoPrograma(usuario, prog);
+    if (prop.estadoRevision !== 'pendiente') {
+      throw new ConflictException(
+        `la propuesta ${String(propuestaId)} ya está resuelta (estado ${prop.estadoRevision})`,
+      );
+    }
+
+    if (data.accion === 'vincular') {
+      if (data.saberId === undefined) {
+        throw new BadRequestException('saberId es requerido para vincular la propuesta');
+      }
+      const [saberOk] = await this.db
+        .select({ id: saber.id })
+        .from(saber)
+        .where(and(eq(saber.id, data.saberId), eq(saber.programaAnualId, prop.programaAnualId)))
+        .limit(1);
+      if (saberOk === undefined) {
+        throw new UnprocessableEntityException(
+          `el saber ${String(data.saberId)} no pertenece al programa anual de la propuesta`,
+        );
+      }
+      const [resuelta] = await this.db
+        .update(propuestaSaber)
+        .set({ saberId: data.saberId, estadoRevision: 'incorporada', updatedAt: new Date() })
+        .where(eq(propuestaSaber.id, propuestaId))
+        .returning();
+      return resuelta as typeof propuestaSaber.$inferSelect;
+    }
+
+    // accion 'crear': alta del saber nuevo con el texto de la propuesta,
+    // en la unidad destino elegida por quien resuelve (mismo programa).
+    if (data.unidadId === undefined) {
+      throw new BadRequestException('unidadId es requerido para crear el saber desde la propuesta');
+    }
+    await this.exigirUnidadDePrograma(
+      data.unidadId,
+      prop.programaAnualId,
+      `la unidad ${String(data.unidadId)} no pertenece al programa anual de la propuesta`,
+    );
+
+    try {
+      return await this.db.transaction(async (tx) => {
+        const identificador = await this.siguienteIdentificador(tx);
+        const [nuevo] = await tx
+          .insert(saber)
+          .values({
+            programaAnualId: prop.programaAnualId,
+            unidadId: data.unidadId as number,
+            identificadorEstable: identificador,
+            texto: prop.texto,
+          })
+          .returning();
+        // returning() de un INSERT simple siempre trae una fila.
+        const filaSaber = nuevo as typeof saber.$inferSelect;
+        const [resuelta] = await tx
+          .update(propuestaSaber)
+          .set({ saberId: filaSaber.id, estadoRevision: 'incorporada', updatedAt: new Date() })
+          .where(eq(propuestaSaber.id, propuestaId))
+          .returning();
+        return resuelta as typeof propuestaSaber.$inferSelect;
+      });
+    } catch (error) {
+      traducirErrorPg(error);
+    }
+  }
+
   /**
    * Identificador estable siguiente: 'S' + máximo sufijo numérico existente
    * + 1, con ceros a 4 dígitos (esquema documentado en el encabezado de la
    * clase). Los identificadores no numéricos (importaciones futuras) no
    * participan del conteo.
    */
-  private async siguienteIdentificador(): Promise<string> {
-    const [fila] = await this.db
+  private async siguienteIdentificador(cliente: Cliente = this.db): Promise<string> {
+    const [fila] = await cliente
       .select({
         maximo: sql<
           number | null
@@ -298,6 +489,46 @@ export class SaberesService {
       .where(sql`${saber.identificadorEstable} ~ '^S[0-9]+$'`);
     const siguiente = (fila?.maximo ?? 0) + 1;
     return `S${String(siguiente).padStart(4, '0')}`;
+  }
+
+  /**
+   * Programa anual de la comisión (materia+año+ciclo, ADR 0011); null si
+   * la materia y año todavía no tienen programa cargado.
+   */
+  private async programaAnualDeComision(
+    comisionId: number,
+  ): Promise<{ id: number } | null> {
+    const ctx = await this.curso.contextoComision(comisionId);
+    const [prog] = await this.db
+      .select({ id: programaAnual.id })
+      .from(programaAnual)
+      .where(
+        and(
+          eq(programaAnual.materiaId, ctx.materiaId),
+          eq(programaAnual.cursoId, ctx.cursoId),
+          eq(programaAnual.cicloLectivoId, ctx.cicloLectivoId),
+        ),
+      )
+      .limit(1);
+    return prog ?? null;
+  }
+
+  /** Unidad del programa anual indicado; 422 con el mensaje dado si no
+   * pertenece a él. */
+  private async exigirUnidadDePrograma(
+    unidadId: number,
+    programaAnualId: number,
+    mensaje: string,
+  ): Promise<void> {
+    const [unidadDestino] = await this.db
+      .select({ id: unidad.id })
+      .from(unidad)
+      .innerJoin(programaBloque, eq(unidad.programaBloqueId, programaBloque.id))
+      .where(and(eq(unidad.id, unidadId), eq(programaBloque.programaAnualId, programaAnualId)))
+      .limit(1);
+    if (unidadDestino === undefined) {
+      throw new UnprocessableEntityException(mensaje);
+    }
   }
 }
 
@@ -327,6 +558,20 @@ export interface SaberConUnidad {
   nodalMinimo: boolean;
   revisionActual: number;
   unidad: { id: number; nombre: string };
+}
+
+/** T3 (S6): propuesta de saber tal como la ve el dueño del programa. */
+export interface PropuestaSaberVista {
+  id: number;
+  texto: string;
+  origen: string;
+  estadoRevision: string;
+  autor: { id: number; nombre: string; apellido: string };
+  temaId: number | null;
+  temaNombre: string | null;
+  saberId: number | null;
+  saberIdentificadorEstable: string | null;
+  createdAt: Date;
 }
 
 export interface CatalogoComision {

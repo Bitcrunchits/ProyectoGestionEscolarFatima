@@ -20,8 +20,10 @@ import { SaberesService } from './saberes.service';
 import { SeguimientoService } from './seguimiento.service';
 import {
   actualizarSaberSchema,
+  crearPropuestaSchema,
   crearSaberSchema,
   registrarSeguimientoSchema,
+  resolverPropuestaSchema,
 } from './saberes.dto';
 
 type RequestConUsuario = Request & { user?: UsuarioAutenticado };
@@ -113,6 +115,64 @@ export class ComisionSaberesController {
   @Get()
   catalogo(@Param('id', ParseIntPipe) id: number, @Req() req: RequestConUsuario) {
     return this.saberes.catalogoDeComision(usuarioDe(req), id);
+  }
+}
+
+/**
+ * T3 (S6, DER §5 «Proponer saber»): el docente de la comisión propone un
+ * saber desde el libro de aula o los Registros; el dueño del programa lo
+ * revisa (listar + resolver) en Configuración de materias. Sin @Roles en el
+ * alta: el servicio exige asignación vigente sobre la comisión, sin bypass.
+ */
+@ApiTags('Saberes')
+@Controller('comisiones/:id/propuestas-saber')
+export class ComisionPropuestasSaberController {
+  constructor(private readonly saberes: SaberesService) {}
+
+  @Post()
+  crear(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.saberes.crearPropuesta(usuarioDe(req), id, parsearDto(crearPropuestaSchema, body));
+  }
+}
+
+/** T3 (S6): propuestas del programa anual (pendientes + resueltas). */
+@ApiTags('Saberes')
+@Controller('programas/:id/propuestas')
+export class PropuestasDeProgramaController {
+  constructor(private readonly saberes: SaberesService) {}
+
+  @Roles(...EDICION_PROGRAMA)
+  @Get()
+  listar(@Param('id', ParseIntPipe) id: number, @Req() req: RequestConUsuario) {
+    return this.saberes.listarPropuestas(usuarioDe(req), id);
+  }
+}
+
+/**
+ * T3 (S6): revisión de la propuesta — alta ('crear', con unidadId) o
+ * vínculo ('vincular', con saberId) del saber en el mismo programa.
+ */
+@ApiTags('Saberes')
+@Controller('propuestas-saber')
+export class PropuestasSaberController {
+  constructor(private readonly saberes: SaberesService) {}
+
+  @Roles(...EDICION_PROGRAMA)
+  @Post(':id/resolver')
+  resolver(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.saberes.resolverPropuesta(
+      usuarioDe(req),
+      id,
+      parsearDto(resolverPropuestaSchema, body),
+    );
   }
 }
 

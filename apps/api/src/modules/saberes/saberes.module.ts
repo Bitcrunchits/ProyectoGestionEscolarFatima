@@ -4,9 +4,12 @@ import { CursoModule } from '../curso/curso.module';
 import { SaberesService } from './saberes.service';
 import { SeguimientoService } from './seguimiento.service';
 import {
+  ComisionPropuestasSaberController,
   ComisionSaberesController,
   ComisionSeguimientoController,
   ComisionTrayectoriaController,
+  PropuestasDeProgramaController,
+  PropuestasSaberController,
   SaberesController,
   SaberesDeProgramaController,
   SaberesDeUnidadController,
@@ -25,6 +28,9 @@ import {
     SaberesDeProgramaController,
     SaberesController,
     ComisionSaberesController,
+    ComisionPropuestasSaberController,
+    PropuestasDeProgramaController,
+    PropuestasSaberController,
     ComisionSeguimientoController,
     ComisionTrayectoriaController,
   ],

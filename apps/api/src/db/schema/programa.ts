@@ -228,9 +228,9 @@ export const propuestaSaber = pgTable('propuesta_saber', {
   programaAnualId: integer('programa_anual_id')
     .notNull()
     .references(() => programaAnual.id, { onDelete: 'restrict' }),
-  temaId: integer('tema_id')
-    .notNull()
-    .references(() => tema.id, { onDelete: 'restrict' }),
+  // T3 (S6): tema opcional — la propuesta nace del libro/Registros sin un
+  // tema puntual; el vínculo se completa al resolver (alta o vínculo).
+  temaId: integer('tema_id').references(() => tema.id, { onDelete: 'restrict' }),
   texto: text('texto').notNull(),
   autorId: integer('autor_id')
     .notNull()

@@ -1,0 +1,1 @@
+ALTER TABLE "propuesta_saber" ALTER COLUMN "tema_id" DROP NOT NULL;
