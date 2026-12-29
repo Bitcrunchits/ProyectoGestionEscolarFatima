@@ -2,10 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import {
   apiFetch,
   leerDetalleProblema,
+  type CatalogoSaberesComision,
   type CicloLectivoItem,
   type MateriaAsignada,
   type Pagina,
   type ProgramaComision,
+  type SaberItem,
+  type Trayectoria,
   type UsuarioSesion,
 } from './api';
 
@@ -115,6 +118,86 @@ export function useCicloActivo() {
         throw new Error(await leerDetalleProblema(res));
       }
       return (await res.json()) as CicloLectivoItem | null;
+    },
+    retry: false,
+  });
+}
+
+/**
+ * S1 (T4): saberes del programa anual (GET /programas/:id/saberes), lista
+ * plana con la unidad de cada uno. 401 → null (sin sesión); 404 → error
+ * con detalle verbatim. Lo consume la gestión de saberes en Configuración
+ * de materias.
+ */
+export function useSaberesPrograma(programaId: number | null) {
+  return useQuery({
+    queryKey: ['programas', String(programaId ?? 0), 'saberes'],
+    enabled: programaId !== null,
+    queryFn: async (): Promise<SaberItem[] | null> => {
+      const res = await apiFetch(`/programas/${String(programaId)}/saberes`);
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as SaberItem[];
+    },
+    retry: false,
+  });
+}
+
+/**
+ * T1 (T4): catálogo de saberes de la comisión (GET /comisiones/:id/saberes)
+ * — bloques → unidades → saberes con comisionSaberId (auto-provisionado por
+ * la API). 401 → null. Lo consumen el panel de seguimiento de la clase y la
+ * vista de trayectoria.
+ */
+export function useCatalogoSaberesComision(comisionId: number | null) {
+  return useQuery({
+    queryKey: ['comisiones', String(comisionId ?? 0), 'saberes'],
+    enabled: comisionId !== null,
+    queryFn: async (): Promise<CatalogoSaberesComision | null> => {
+      const res = await apiFetch(`/comisiones/${String(comisionId)}/saberes`);
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        // 403 «No dictás esta comisión» — detalle verbatim.
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as CatalogoSaberesComision;
+    },
+    retry: false,
+  });
+}
+
+/**
+ * T2 (T4): trayectoria de una matrícula (GET /comisiones/:id/trayectoria/:m)
+ * — el formulario de trayectorias, siempre acumulado (S3) con el resumen
+ * de adeudados (S4). Solo con matrícula elegida; 401 → null.
+ */
+export function useTrayectoria(comisionId: number, matriculaId: number | null) {
+  return useQuery({
+    queryKey: [
+      'comisiones',
+      String(comisionId),
+      'trayectoria',
+      String(matriculaId ?? 0),
+    ],
+    enabled: matriculaId !== null,
+    queryFn: async (): Promise<Trayectoria | null> => {
+      const res = await apiFetch(
+        `/comisiones/${String(comisionId)}/trayectoria/${String(matriculaId)}`,
+      );
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        // 403 / 422 (matrícula de otra división) — detalle verbatim.
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as Trayectoria;
     },
     retry: false,
   });

@@ -212,3 +212,93 @@ export interface CursoItem {
   cicloFormativoId: number;
   numero: number;
 }
+
+/* ── Tipos de saberes y trayectoria (T1/T2/T4) ───────────────────────── */
+
+/** Saber del catálogo del programa (S1, GET /programas/:id/saberes). */
+export interface SaberItem {
+  id: number;
+  identificadorEstable: string;
+  texto: string;
+  nodalMinimo: boolean;
+  revisionActual: number;
+  unidad: { id: number; nombre: string };
+}
+
+/** Saber del catálogo de la comisión (T1, GET /comisiones/:id/saberes). */
+export interface SaberComisionItem {
+  id: number;
+  comisionSaberId: number;
+  identificadorEstable: string;
+  texto: string;
+  nodalMinimo: boolean;
+  revisionActual: number;
+}
+
+/** Catálogo de saberes de la comisión: bloques → unidades → saberes. */
+export interface CatalogoSaberesComision {
+  comisionId: number;
+  programa: { id: number } | null;
+  bloques: Array<{
+    id: number;
+    codigo: string;
+    nombre: string;
+    cuatrimestre: number;
+    unidades: Array<{
+      id: number;
+      nombre: string;
+      letraJerarquia: string | null;
+      orden: number;
+      saberes: SaberComisionItem[];
+    }>;
+  }>;
+}
+
+/** Estados del seguimiento (S5, enum estado_seguimiento). */
+export type EstadoSeguimiento = 'apropiado' | 'pendiente' | 'sin_evaluar';
+
+/** Seguimiento registrado (S5, POST /comisiones/:id/seguimiento). */
+export interface SeguimientoRegistrado {
+  id: number;
+  matriculaId: number;
+  comisionSaberId: number;
+  estado: EstadoSeguimiento;
+  fecha: string;
+  docenteId: number;
+  vigente: boolean;
+  evidenciaId: number | null;
+}
+
+/** Saber del formulario de trayectorias (S3/S4, GET .../trayectoria/:m). */
+export interface SaberTrayectoria {
+  id: number;
+  comisionSaberId: number;
+  identificadorEstable: string;
+  texto: string;
+  nodalMinimo: boolean;
+  /** null = sin registro (el formulario lo trata como sin evaluar). */
+  estado: EstadoSeguimiento | null;
+  ultimaFecha: string | null;
+  ultimoDocenteId: number | null;
+}
+
+/** Vista de trayectoria por matrícula (S3/S4): siempre acumulado. */
+export interface Trayectoria {
+  comisionId: number;
+  matriculaId: number;
+  bloques: Array<{
+    id: number;
+    codigo: string;
+    nombre: string;
+    cuatrimestre: number;
+    unidades: Array<{
+      id: number;
+      nombre: string;
+      letraJerarquia: string | null;
+      orden: number;
+      saberes: SaberTrayectoria[];
+    }>;
+  }>;
+  /** S4: adeudados = pendiente + sin evaluar (+ sin registro). */
+  resumen: { apropiados: number; adeudados: number; nodalesAdeudados: number };
+}

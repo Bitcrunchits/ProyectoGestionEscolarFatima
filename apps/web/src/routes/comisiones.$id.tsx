@@ -6,13 +6,33 @@ import {
   leerDetalleProblema,
   hoyISO,
   type ClaseItem,
+  type EstadoSeguimiento,
   type Pagina,
   type RegistroNomina,
 } from '../lib/api';
-import { useMateriasDocente, useProgramaComision } from '../lib/consultas';
+import {
+  useMateriasDocente,
+  useProgramaComision,
+  useTrayectoria,
+} from '../lib/consultas';
 
 /** Tope de temas por clase — espejo del backend (curso.dto, DER §3). */
 const TEMAS_MAX = 20;
+
+/**
+ * T2 (S4): chip de estado del saber en el formulario de trayectorias.
+ * Sin registro (null) se muestra como «Sin evaluar» (S3/S4).
+ */
+function estadoChip(estado: EstadoSeguimiento | null): { texto: string; color: string } {
+  switch (estado) {
+    case 'apropiado':
+      return { texto: '✓ Apropiado', color: '#0a7a0a' };
+    case 'pendiente':
+      return { texto: '✗ Pendiente', color: '#b00020' };
+    default:
+      return { texto: '· Sin evaluar', color: '#777' };
+  }
+}
 
 /**
  * S6: Curso de una comisión — nómina, lista de clases (libro de aula) y
@@ -70,6 +90,13 @@ function Curso() {
 
   // Catálogo de programa de la comisión (S4) para los selects dependientes.
   const programa = useProgramaComision(comisionId);
+
+  // ── Trayectoria (T2, S3/S4): el formulario de trayectorias por matrícula ──
+  const [matriculaSel, setMatriculaSel] = useState('');
+  const trayectoria = useTrayectoria(
+    comisionId,
+    matriculaSel === '' ? null : Number(matriculaSel),
+  );
   const sinPrograma =
     programa.data !== null && programa.data !== undefined
       ? programa.data.programa === null
@@ -264,6 +291,122 @@ function Curso() {
               </li>
             ))}
           </ul>
+        )}
+      </section>
+
+      <hr />
+      <section>
+        <h3>Trayectoria</h3>
+        <p style={{ color: '#555' }}>
+          Formulario de trayectorias: siempre acumulado — todos los saberes del
+          catálogo de la comisión con su estado vigente, agrupados por bloque →
+          unidad. Adeudados = pendientes + sin evaluar (S4).
+        </p>
+        {comision === undefined ? (
+          <p style={{ color: '#777' }}>
+            Trayectoria disponible para las comisiones de tus asignaciones.
+          </p>
+        ) : nomina.isPending ? (
+          <p>Cargando nómina…</p>
+        ) : nomina.isError ? (
+          <p role="alert" style={{ color: '#b00020' }}>
+            {nomina.error.message}
+          </p>
+        ) : (
+          <>
+            <label>
+              Matrícula
+              <br />
+              <select
+                value={matriculaSel}
+                onChange={(e) => setMatriculaSel(e.target.value)}
+              >
+                <option value="">elegí una matrícula…</option>
+                {nomina.data.data.map((r) => (
+                  <option key={r.id} value={String(r.id)}>
+                    {r.alumno.apellido}, {r.alumno.nombre}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {matriculaSel !== '' &&
+              (trayectoria.isPending ? (
+                <p>Cargando trayectoria…</p>
+              ) : trayectoria.isError ? (
+                <p role="alert" style={{ color: '#b00020' }}>
+                  {trayectoria.error.message}
+                </p>
+              ) : trayectoria.data !== null && (
+                <div>
+                  <p>
+                    <strong>Resumen:</strong> {String(trayectoria.data.resumen.apropiados)}{' '}
+                    apropiados · {String(trayectoria.data.resumen.adeudados)} adeudados
+                    (pendientes + sin evaluar) ·{' '}
+                    {String(trayectoria.data.resumen.nodalesAdeudados)} nodales adeudados
+                  </p>
+                  {trayectoria.data.bloques.length === 0 ? (
+                    <p style={{ color: '#777' }}>
+                      El catálogo de saberes de la comisión está vacío.
+                    </p>
+                  ) : (
+                    trayectoria.data.bloques.map((b) => (
+                      <div key={b.id} style={{ marginTop: '1rem' }}>
+                        <h4 style={{ marginBottom: '0.25rem' }}>
+                          {b.codigo} — {b.nombre} (
+                          {b.cuatrimestre === 1
+                            ? '1.er cuatrimestre'
+                            : '2.º cuatrimestre'}
+                          )
+                        </h4>
+                        {b.unidades.map((u) => (
+                          <div key={u.id} style={{ marginBottom: '0.5rem' }}>
+                            <strong>
+                              {u.letraJerarquia !== null && u.letraJerarquia !== ''
+                                ? `${u.letraJerarquia} — `
+                                : ''}
+                              {u.nombre}
+                            </strong>
+                            {u.saberes.length === 0 ? (
+                              <p style={{ color: '#777', margin: '0.25rem 0' }}>
+                                Sin saberes en esta unidad.
+                              </p>
+                            ) : (
+                              <ul style={{ margin: '0.25rem 0' }}>
+                                {u.saberes.map((s) => {
+                                  const chip = estadoChip(s.estado);
+                                  return (
+                                    <li key={s.id}>
+                                      <span
+                                        style={{
+                                          color: chip.color,
+                                          fontWeight: 'bold',
+                                        }}
+                                      >
+                                        {chip.texto}
+                                      </span>{' '}
+                                      <strong>{s.identificadorEstable}</strong> —{' '}
+                                      {s.texto}{' '}
+                                      {s.nodalMinimo && <em>[nodal mínimo]</em>}
+                                      {s.ultimaFecha !== null && (
+                                        <span style={{ color: '#777' }}>
+                                          {' '}
+                                          · última:{' '}
+                                          {s.ultimaFecha.slice(0, 10)}
+                                        </span>
+                                      )}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ))
+                  )}
+                </div>
+              ))}
+          </>
         )}
       </section>
 

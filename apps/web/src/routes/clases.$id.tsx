@@ -6,7 +6,10 @@ import {
   leerDetalleProblema,
   type DetalleClase,
   type EstadoAsistencia,
+  type EstadoSeguimiento,
+  type SeguimientoRegistrado,
 } from '../lib/api';
+import { useCatalogoSaberesComision } from '../lib/consultas';
 
 /**
  * S6: Toma de asistencia de una clase — una fila por matrícula vigente con
@@ -53,11 +56,69 @@ function TomaAsistencia() {
     retry: false,
   });
 
+  // T2 (S5): catálogo de saberes de la comisión de la clase para el panel
+  // «Registrar seguimiento» (la API lo auto-provisiona, idempotente).
+  const comisionId = clase.data?.clase.comisionId ?? null;
+  const catalogoSaberes = useCatalogoSaberesComision(comisionId);
+
   // Selección explícita por matrícula (no se preselecciona nada que mienta:
   // sin registro, la fila queda «sin registrar» hasta que el docente elija).
   const [seleccion, setSeleccion] = useState<Record<number, string>>({});
   const [guardarError, setGuardarError] = useState<string | null>(null);
   const [guardarOk, setGuardarOk] = useState<string | null>(null);
+
+  // ── Registrar seguimiento (T2, S5): matrícula + saber + estado ──
+  const [segMatricula, setSegMatricula] = useState('');
+  const [segComisionSaber, setSegComisionSaber] = useState('');
+  const [segEstado, setSegEstado] = useState<EstadoSeguimiento | ''>('');
+  const [segError, setSegError] = useState<string | null>(null);
+  const [segOk, setSegOk] = useState<string | null>(null);
+
+  const seguimientoMutation = useMutation({
+    mutationFn: async (dto: {
+      matriculaId: number;
+      comisionSaberId: number;
+      estado: EstadoSeguimiento;
+    }) => {
+      const res = await apiFetch(`/comisiones/${String(comisionId)}/seguimiento`, {
+        method: 'POST',
+        body: JSON.stringify(dto),
+      });
+      if (!res.ok) {
+        // 403 (no dictás) / 422 (matrícula o saber fuera de la comisión) /
+        // 400 (DTO): detalle verbatim.
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as SeguimientoRegistrado;
+    },
+    onSuccess: (seg) => {
+      setSegOk(
+        `Seguimiento guardado (${seg.estado}) — evidencia del historial conservada.`,
+      );
+      setSegError(null);
+      queryClient.invalidateQueries({
+        queryKey: ['comisiones', String(comisionId), 'trayectoria'],
+      });
+    },
+    onError: (err: Error) => {
+      setSegError(err.message);
+      setSegOk(null);
+    },
+  });
+
+  function onRegistrarSeguimiento() {
+    setSegError(null);
+    setSegOk(null);
+    if (segMatricula === '' || segComisionSaber === '' || segEstado === '') {
+      setSegError('Elegí matrícula, saber y estado para registrar el seguimiento.');
+      return;
+    }
+    seguimientoMutation.mutate({
+      matriculaId: Number(segMatricula),
+      comisionSaberId: Number(segComisionSaber),
+      estado: segEstado,
+    });
+  }
 
   const filas = clase.data?.asistencia ?? [];
 
@@ -259,6 +320,102 @@ function TomaAsistencia() {
             </p>
           )}
           {guardarOk !== null && <p style={{ color: '#0a7a0a' }}>{guardarOk}</p>}
+
+          {/* T2 (S5): registro rápido de seguimiento de un saber para una */}
+          {/* matrícula de la clase — el mismo POST que el formulario de */}
+          {/* trayectorias; deja historial con evidencia fechada. */}
+          <hr />
+          <section>
+            <h3>Registrar seguimiento</h3>
+            {catalogoSaberes.isPending ? (
+              <p>Cargando el catálogo de saberes de la comisión…</p>
+            ) : catalogoSaberes.isError ? (
+              <p role="alert" style={{ color: '#b00020' }}>
+                {catalogoSaberes.error.message}
+              </p>
+            ) : catalogoSaberes.data === null ? (
+              <p style={{ color: '#777' }}>Iniciá sesión para registrar seguimiento.</p>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onRegistrarSeguimiento();
+                }}
+              >
+                <p>
+                  <label>
+                    Matrícula
+                    <br />
+                    <select
+                      value={segMatricula}
+                      onChange={(e) => setSegMatricula(e.target.value)}
+                    >
+                      <option value="">elegí una matrícula…</option>
+                      {filas.map((fila) => (
+                        <option key={fila.matriculaId} value={String(fila.matriculaId)}>
+                          {fila.alumno.apellido}, {fila.alumno.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </p>
+                <p>
+                  <label>
+                    Saber (catálogo de la comisión)
+                    <br />
+                    <select
+                      value={segComisionSaber}
+                      onChange={(e) => setSegComisionSaber(e.target.value)}
+                    >
+                      <option value="">elegí un saber…</option>
+                      {(catalogoSaberes.data?.bloques ?? []).flatMap((b) =>
+                        b.unidades.flatMap((u) =>
+                          u.saberes.map((s) => (
+                            <option
+                              key={s.comisionSaberId}
+                              value={String(s.comisionSaberId)}
+                            >
+                              {s.identificadorEstable} — {s.texto}
+                              {s.nodalMinimo ? ' [nodal mínimo]' : ''}
+                            </option>
+                          )),
+                        ),
+                      )}
+                    </select>
+                  </label>
+                </p>
+                <p>
+                  <label>
+                    Estado
+                    <br />
+                    <select
+                      value={segEstado}
+                      onChange={(e) =>
+                        setSegEstado(e.target.value as EstadoSeguimiento | '')
+                      }
+                    >
+                      <option value="">elegí un estado…</option>
+                      <option value="apropiado">Apropiado</option>
+                      <option value="pendiente">Pendiente</option>
+                      <option value="sin_evaluar">Sin evaluar</option>
+                    </select>
+                  </label>
+                </p>
+                {segError !== null && (
+                  <p role="alert" style={{ color: '#b00020' }}>
+                    {segError}
+                  </p>
+                )}
+                {segOk !== null && <p style={{ color: '#0a7a0a' }}>{segOk}</p>}
+                <button
+                  type="submit"
+                  disabled={seguimientoMutation.isPending}
+                >
+                  {seguimientoMutation.isPending ? 'Guardando…' : 'Guardar seguimiento'}
+                </button>
+              </form>
+            )}
+          </section>
         </div>
       )}
     </div>
