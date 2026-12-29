@@ -379,3 +379,74 @@ export interface Trayectoria {
   /** S4: adeudados = pendiente + sin evaluar (+ sin registro). */
   resumen: { apropiados: number; adeudados: number; nodalesAdeudados: number };
 }
+
+/* ── Tipos de registros: la planilla de evaluación (T2, S1-S5) ───────── */
+
+/** Tag de saber de una columna (columna_saber → comision_saber → saber). */
+export interface SaberTagColumna {
+  comisionSaberId: number;
+  identificadorEstable: string;
+  texto: string;
+}
+
+/**
+ * S1 (CB1): columna de evaluación de la comisión — encabezado, fecha,
+ * bloque del programa y tags de saberes. El identificador 'E000x' lo
+ * genera la API y nunca cambia.
+ */
+export interface ColumnaItem {
+  id: number;
+  comisionId: number;
+  identificadorEstable: string;
+  encabezado: string;
+  fecha: string;
+  programaBloqueId: number;
+  bloque: { codigo: string; nombre: string } | null;
+  orden: number;
+  saberes: SaberTagColumna[];
+}
+
+/**
+ * S2: celda de la planilla — valor vigente ('1'-'10' | 'ENC' | 'Ausente'
+ * como texto almacenado) + estado por saber taggeado en la columna.
+ */
+export interface CeldaMatriz {
+  columnaId: number;
+  valor: string | null;
+  tipoValor: string | null;
+  saberes: Array<{
+    comisionSaberId: number;
+    estado: EstadoSeguimiento;
+    fecha: string | null;
+  }>;
+}
+
+/** S2 (DER §4): la matriz — columnas y filas por matrícula vigente. */
+export interface MatrizRegistros {
+  comisionId: number;
+  columnas: ColumnaItem[];
+  filas: Array<{
+    matriculaId: number;
+    alumno: { nombre: string; apellido: string };
+    celdas: CeldaMatriz[];
+  }>;
+}
+
+/** S3: respuesta del guardado de una celda (POST .../registros). */
+export interface CeldaGuardada {
+  columnaId: number;
+  matriculaId: number;
+  registroId: number;
+  valor: string;
+  tipoValor: string;
+  revision: boolean;
+  saberes: Array<{
+    comisionSaberId: number;
+    estado: EstadoSeguimiento;
+    fecha: string;
+    evidenciaId: number | null;
+  }>;
+}
+
+/** Valor aceptado por el guardado de celda (S2/L2 «siempre manual»). */
+export type ValorNota = number | 'ENC' | 'Ausente';

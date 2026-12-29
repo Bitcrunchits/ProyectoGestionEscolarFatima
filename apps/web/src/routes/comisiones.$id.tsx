@@ -10,11 +10,8 @@ import {
   type Pagina,
   type RegistroNomina,
 } from '../lib/api';
-import {
-  useMateriasDocente,
-  useProgramaComision,
-  useTrayectoria,
-} from '../lib/consultas';
+import { useMateriasDocente, useProgramaComision, useTrayectoria } from '../lib/consultas';
+import { SeccionRegistros } from '../components/registros';
 
 /** Tope de temas por clase — espejo del backend (curso.dto, DER §3). */
 const TEMAS_MAX = 20;
@@ -409,6 +406,9 @@ function Curso() {
           </>
         )}
       </section>
+
+      <hr />
+      <SeccionRegistros comisionId={comisionId} />
 
       <hr />
       <section>

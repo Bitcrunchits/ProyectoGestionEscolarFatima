@@ -4,7 +4,9 @@ import {
   leerDetalleProblema,
   type CatalogoSaberesComision,
   type CicloLectivoItem,
+  type ColumnaItem,
   type MateriaAsignada,
+  type MatrizRegistros,
   type Pagina,
   type ProgramaComision,
   type SaberItem,
@@ -198,6 +200,51 @@ export function useTrayectoria(comisionId: number, matriculaId: number | null) {
         throw new Error(await leerDetalleProblema(res));
       }
       return (await res.json()) as Trayectoria;
+    },
+    retry: false,
+  });
+}
+
+/**
+ * T2 (S1): columnas de evaluación de la comisión (GET
+ * /comisiones/:id/columnas) con sus tags de saberes y bloque. 401 → null
+ * (sin sesión); 403/404 → error con detalle verbatim. La consume la
+ * sección Registros (creación/edición/borrado de columnas).
+ */
+export function useColumnasComision(comisionId: number) {
+  return useQuery({
+    queryKey: ['comisiones', String(comisionId), 'columnas'],
+    queryFn: async (): Promise<ColumnaItem[] | null> => {
+      const res = await apiFetch(`/comisiones/${String(comisionId)}/columnas`);
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as ColumnaItem[];
+    },
+    retry: false,
+  });
+}
+
+/**
+ * T2 (S2): la matriz de la comisión (GET /comisiones/:id/registros) —
+ * columnas + una fila por matrícula vigente con valor y estados por
+ * saber taggeado. 401 → null; 403/404 → error con detalle verbatim.
+ */
+export function useMatrizRegistros(comisionId: number) {
+  return useQuery({
+    queryKey: ['comisiones', String(comisionId), 'registros'],
+    queryFn: async (): Promise<MatrizRegistros | null> => {
+      const res = await apiFetch(`/comisiones/${String(comisionId)}/registros`);
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as MatrizRegistros;
     },
     retry: false,
   });
