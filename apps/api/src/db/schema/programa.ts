@@ -143,6 +143,12 @@ export const saber = pgTable(
     programaAnualId: integer('programa_anual_id')
       .notNull()
       .references(() => programaAnual.id, { onDelete: 'restrict' }),
+    // S1 (L1): el saber cuelga de la UNIDAD (decisión del usuario, desvía del
+    // DER v9 §5 que lo vinculaba vía TEMA_SABER). programa_anual_id se
+    // deriva del programa de la unidad al insertar (columna existente).
+    unidadId: integer('unidad_id')
+      .notNull()
+      .references(() => unidad.id, { onDelete: 'restrict' }),
     identificadorEstable: varchar('identificador_estable', { length: 100 }).notNull(),
     texto: text('texto').notNull(),
     nodalMinimo: boolean('nodal_minimo').notNull().default(false),

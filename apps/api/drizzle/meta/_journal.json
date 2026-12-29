@@ -8,6 +8,13 @@
       "when": 1797465451964,
       "tag": "0000_lyrical_stepford_cuckoos",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798504375433,
+      "tag": "0001_faulty_terrax",
+      "breakpoints": true
     }
   ]
 }

@@ -423,9 +423,10 @@ export class ProgramaService {
    * una comisión de la MISMA materia, del MISMO curso y del MISMO ciclo
    * lectivo del programa (comisión → división → curso → ciclo formativo →
    * turno → ciclo lectivo). Preceptoría no llega: el guard de roles del
-   * controlador la corta antes.
+   * controlador la corta antes. Público: el módulo saberes lo reutiliza
+   * para exigir dueño de unidad/saber (S1, L1).
    */
-  private async exigirDuenoPrograma(
+  async exigirDuenoPrograma(
     usuario: UsuarioAutenticado,
     programa: ContextoPrograma,
   ): Promise<void> {
@@ -461,8 +462,9 @@ export class ProgramaService {
     }
   }
 
-  /** Programa anual por id; 404 problem+json si no existe. */
-  private async programaO404(
+  /** Programa anual por id; 404 problem+json si no existe.
+   * Público: el módulo saberes lo reutiliza (S1, L1). */
+  async programaO404(
     programaId: number,
   ): Promise<typeof programaAnual.$inferSelect> {
     const [prog] = await this.db
@@ -492,8 +494,10 @@ export class ProgramaService {
     return prog.programa;
   }
 
-  /** Programa anual padre de una unidad; 404 si no existe. */
-  private async programaDeUnidad(
+  /** Programa anual padre de una unidad; 404 si no existe.
+   * Público: el módulo saberes lo reutiliza para derivar el programa de la
+   * unidad al crear un saber (S1, L1). */
+  async programaDeUnidad(
     unidadId: number,
   ): Promise<typeof programaAnual.$inferSelect> {
     const [prog] = await this.db

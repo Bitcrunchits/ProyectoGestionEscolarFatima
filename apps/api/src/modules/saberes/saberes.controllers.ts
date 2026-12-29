@@ -1,0 +1,163 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Req,
+} from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
+import { ROLES } from '@fatima/shared';
+import { Roles } from '../auth/decorators/roles.decorator';
+import type { UsuarioAutenticado } from '../auth/auth.constants';
+import { parsearDto } from '../../common/validation';
+import { SaberesService } from './saberes.service';
+import { SeguimientoService } from './seguimiento.service';
+import {
+  actualizarSaberSchema,
+  crearSaberSchema,
+  registrarSeguimientoSchema,
+} from './saberes.dto';
+
+type RequestConUsuario = Request & { user?: UsuarioAutenticado };
+
+function usuarioDe(req: RequestConUsuario): UsuarioAutenticado {
+  return req.user as UsuarioAutenticado;
+}
+
+/**
+ * T1 (S1, S7; L1/L2): catálogo de saberes por unidad (DER §4-§6). La
+ * escritura es del DOCENTE dueño del programa (el servicio lo exige vía
+ * unidad → programa, 403 'no dictás esta materia en este año/ciclo') o
+ * ADMIN — mismo guard de edición que el resto de «Configuración de
+ * materias». La lectura del catálogo por programa es para cualquier
+ * usuario autenticado (JwtAuthGuard global). zod se parsea en el handler
+ * ANTES del servicio; 23505/23503 → 409 problem+json (ADR 0014).
+ */
+
+const EDICION_PROGRAMA = [ROLES.DOCENTE, ROLES.ADMIN] as const;
+
+/** S1 (L1): alta de saber dentro de una unidad del programa. */
+@ApiTags('Saberes')
+@Controller('unidades/:id/saberes')
+export class SaberesDeUnidadController {
+  constructor(private readonly saberes: SaberesService) {}
+
+  @Roles(...EDICION_PROGRAMA)
+  @Post()
+  crear(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.saberes.crearSaber(usuarioDe(req), id, parsearDto(crearSaberSchema, body));
+  }
+}
+
+/** S1: catálogo de saberes del programa anual (lectura autenticada). */
+@ApiTags('Saberes')
+@Controller('programas/:id/saberes')
+export class SaberesDeProgramaController {
+  constructor(private readonly saberes: SaberesService) {}
+
+  @Get()
+  listar(@Param('id', ParseIntPipe) id: number) {
+    return this.saberes.listarSaberesDePrograma(id);
+  }
+}
+
+/**
+ * S7 (L2, DER §5): edición flexible del saber — texto/nodal/unidad destino;
+ * el identificador estable nunca cambia y el FK restrict responde 409 «en
+ * uso» cuando el saber ya tiene seguimientos.
+ */
+@ApiTags('Saberes')
+@Controller('saberes')
+export class SaberesController {
+  constructor(private readonly saberes: SaberesService) {}
+
+  @Roles(...EDICION_PROGRAMA)
+  @Patch(':id')
+  actualizar(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.saberes.actualizarSaber(usuarioDe(req), id, parsearDto(actualizarSaberSchema, body));
+  }
+
+  @Roles(...EDICION_PROGRAMA)
+  @HttpCode(204)
+  @Delete(':id')
+  async eliminar(@Param('id', ParseIntPipe) id: number, @Req() req: RequestConUsuario) {
+    await this.saberes.eliminarSaber(usuarioDe(req), id);
+  }
+}
+
+/**
+ * T1: catálogo de saberes de la comisión (auto-provisión idempotente de
+ * comision_saber) — «el catálogo de saberes de la comisión» que consumirán
+ * la matriz de evaluaciones y el seguimiento. Acceso en el servicio:
+ * docente de la comisión o Preceptoría (ADR 0008), sin @Roles.
+ */
+@ApiTags('Saberes')
+@Controller('comisiones/:id/saberes')
+export class ComisionSaberesController {
+  constructor(private readonly saberes: SaberesService) {}
+
+  @Get()
+  catalogo(@Param('id', ParseIntPipe) id: number, @Req() req: RequestConUsuario) {
+    return this.saberes.catalogoDeComision(usuarioDe(req), id);
+  }
+}
+
+/**
+ * T2 (S5, DER §6): seguimiento por alumno. Solo el docente de la comisión
+ * escribe; el servicio valida matrícula vigente, pertenencia del
+ * comision_saber al catálogo y guarda historial + evidencia. Sin @Roles:
+ * el acceso se decide contra asignacion_docente, sin bypass de rol.
+ */
+@ApiTags('Seguimiento')
+@Controller('comisiones/:id/seguimiento')
+export class ComisionSeguimientoController {
+  constructor(private readonly seguimiento: SeguimientoService) {}
+
+  @HttpCode(200)
+  @Post()
+  registrar(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.seguimiento.registrarSeguimiento(
+      usuarioDe(req),
+      id,
+      parsearDto(registrarSeguimientoSchema, body),
+    );
+  }
+}
+
+/**
+ * T2 (S3/S4): vista del formulario de trayectorias por alumno — siempre
+ * acumulado, agrupado por bloque → unidad, adeudados = todos los
+ * pendientes (S4). Lectura: docente de la comisión o Preceptoría (ADR 0008).
+ */
+@ApiTags('Seguimiento')
+@Controller('comisiones/:id/trayectoria')
+export class ComisionTrayectoriaController {
+  constructor(private readonly seguimiento: SeguimientoService) {}
+
+  @Get(':matriculaId')
+  trayectoria(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('matriculaId', ParseIntPipe) matriculaId: number,
+    @Req() req: RequestConUsuario,
+  ) {
+    return this.seguimiento.trayectoria(usuarioDe(req), id, matriculaId);
+  }
+}

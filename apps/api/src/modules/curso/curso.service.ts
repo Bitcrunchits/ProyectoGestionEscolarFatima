@@ -668,8 +668,9 @@ export class CursoService {
     };
   }
 
-  /** Comisión existente o 404 problem+json. */
-  private async comisionO404(comisionId: number): Promise<typeof comision.$inferSelect> {
+  /** Comisión existente o 404 problem+json.
+   * Público: el módulo saberes lo reutiliza (S5, T2). */
+  async comisionO404(comisionId: number): Promise<typeof comision.$inferSelect> {
     const [com] = await this.db
       .select()
       .from(comision)
@@ -681,8 +682,9 @@ export class CursoService {
     return com;
   }
 
-  /** ¿Tiene el usuario una asignación docente VIGENTE sobre la comisión? */
-  private async docenteDeComision(
+  /** ¿Tiene el usuario una asignación docente VIGENTE sobre la comisión?
+   * Público: el módulo saberes lo reutiliza para el seguimiento (S5, T2). */
+  async docenteDeComision(
     cliente: Cliente,
     usuarioId: number,
     comisionId: number,
@@ -705,8 +707,9 @@ export class CursoService {
   /**
    * Lectura de una comisión/clase: Preceptoría consulta siempre (ADR 0008);
    * el resto necesita asignación vigente. Sin bypass de rol.
+   * Público: el módulo saberes lo reutiliza (S3/S4, T2).
    */
-  private async exigirLecturaComision(
+  async exigirLecturaComision(
     usuario: UsuarioAutenticado,
     comisionId: number,
   ): Promise<void> {
@@ -731,8 +734,9 @@ export class CursoService {
   /**
    * Contexto de la comisión para el programa anual (ADR 0011): materia +
    * curso del año de cursado + ciclo lectivo del turno de la división.
+   * Público: el módulo saberes lo reutiliza (S1/S5, T1/T2).
    */
-  private async contextoComision(
+  async contextoComision(
     comisionId: number,
   ): Promise<{ materiaId: number; cursoId: number; cicloLectivoId: number }> {
     const [ctx] = await this.db

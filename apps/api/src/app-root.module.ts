@@ -12,6 +12,7 @@ import { EstructuraModule } from './modules/estructura/estructura.module';
 import { LegajoModule } from './modules/legajo/legajo.module';
 import { CursoModule } from './modules/curso/curso.module';
 import { ProgramaModule } from './modules/programa/programa.module';
+import { SaberesModule } from './modules/saberes/saberes.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { RolesGuard } from './modules/auth/guards/roles.guard';
 import { OriginGuard } from './modules/auth/guards/origin.guard';
@@ -44,6 +45,7 @@ import { OriginGuard } from './modules/auth/guards/origin.guard';
     LegajoModule,
     CursoModule,
     ProgramaModule,
+    SaberesModule,
   ],
   providers: [
     ProblemDetailsFilter,

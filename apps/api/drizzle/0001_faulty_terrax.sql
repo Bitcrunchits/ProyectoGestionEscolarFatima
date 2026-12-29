@@ -1,0 +1,2 @@
+ALTER TABLE "saber" ADD COLUMN "unidad_id" integer NOT NULL;--> statement-breakpoint
+ALTER TABLE "saber" ADD CONSTRAINT "saber_unidad_id_unidad_id_fk" FOREIGN KEY ("unidad_id") REFERENCES "public"."unidad"("id") ON DELETE restrict ON UPDATE no action;

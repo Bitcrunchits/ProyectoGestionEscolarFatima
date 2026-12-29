@@ -11,6 +11,8 @@ import {
 /**
  * S1/S2: catálogo de programa (DER §5-§6; ADR 0011): bloques de contenidos,
  * programa anual compartido por materia+año, programa_bloque, unidades y temas.
+ * Exporta ProgramaService: el módulo saberes reutiliza exigirDuenoPrograma y
+ * los resolutores unidad/programa (S1, L1).
  */
 @Module({
   controllers: [
@@ -21,5 +23,6 @@ import {
     TemasController,
   ],
   providers: [ProgramaService],
+  exports: [ProgramaService],
 })
 export class ProgramaModule {}
