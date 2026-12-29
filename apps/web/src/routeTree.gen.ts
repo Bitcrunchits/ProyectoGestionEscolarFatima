@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AsignacionesRouteImport } from './routes/asignaciones'
 import { Route as CambiarContrasenaRouteImport } from './routes/cambiar-contrasena'
 import { Route as ConfiguracionRouteImport } from './routes/configuracion'
 import { Route as LoginRouteImport } from './routes/login'
@@ -22,6 +23,11 @@ import { Route as ProgramasIdRouteImport } from './routes/programas.$id'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AsignacionesRoute = AsignacionesRouteImport.update({
+  id: '/asignaciones',
+  path: '/asignaciones',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CambiarContrasenaRoute = CambiarContrasenaRouteImport.update({
@@ -68,6 +74,7 @@ const ProgramasIdRoute = ProgramasIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/asignaciones': typeof AsignacionesRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
   '/configuracion': typeof ConfiguracionRoute
   '/login': typeof LoginRoute
@@ -79,6 +86,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/asignaciones': typeof AsignacionesRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
   '/configuracion': typeof ConfiguracionRoute
   '/login': typeof LoginRoute
@@ -91,6 +99,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/asignaciones': typeof AsignacionesRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
   '/configuracion': typeof ConfiguracionRoute
   '/login': typeof LoginRoute
@@ -104,6 +113,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/asignaciones'
     | '/cambiar-contrasena'
     | '/configuracion'
     | '/login'
@@ -115,6 +125,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/asignaciones'
     | '/cambiar-contrasena'
     | '/configuracion'
     | '/login'
@@ -126,6 +137,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/asignaciones'
     | '/cambiar-contrasena'
     | '/configuracion'
     | '/login'
@@ -138,6 +150,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AsignacionesRoute: typeof AsignacionesRoute
   CambiarContrasenaRoute: typeof CambiarContrasenaRoute
   ConfiguracionRoute: typeof ConfiguracionRoute
   LoginRoute: typeof LoginRoute
@@ -155,6 +168,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/asignaciones': {
+      id: '/asignaciones'
+      path: '/asignaciones'
+      fullPath: '/asignaciones'
+      preLoaderRoute: typeof AsignacionesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cambiar-contrasena': {
@@ -218,6 +238,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AsignacionesRoute: AsignacionesRoute,
   CambiarContrasenaRoute: CambiarContrasenaRoute,
   ConfiguracionRoute: ConfiguracionRoute,
   LoginRoute: LoginRoute,

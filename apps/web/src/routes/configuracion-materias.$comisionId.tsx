@@ -4,8 +4,10 @@ import { useState, type FormEvent } from 'react';
 import {
   apiFetch,
   leerDetalleProblema,
+  type BloqueCatalogo,
   type BloqueContenidoItem,
   type Pagina,
+  type PropuestaItem,
   type SaberItem,
 } from '../lib/api';
 import { useMateriasDocente, useProgramaComision, useSaberesPrograma } from '../lib/consultas';
@@ -145,10 +147,14 @@ function ConfiguracionMaterias() {
     onError: alFallar,
   });
 
-  // Crear unidad (POST /programa-bloques/:id/unidades, DER §6):
-  // nombre + letra de jerarquía opcional.
-  const [unidadNombre, setUnidadNombre] = useState<Record<number, string>>({});
-  const [unidadLetra, setUnidadLetra] = useState<Record<number, string>>({});
+  // Crear unidad (POST /programa-bloques/:id/unidades, DER §6): nombre +
+  // letra de jerarquía opcional. S5 (preceptoria-y-edicion): el BLOQUE es
+  // obligatorio pero SIN preselección — el select arranca vacío y el
+  // submit se niega sin elección explícita del usuario (no hay default ni
+  // useEffect que lo complete).
+  const [unidadBloque, setUnidadBloque] = useState('');
+  const [unidadNombre, setUnidadNombre] = useState('');
+  const [unidadLetra, setUnidadLetra] = useState('');
   const crearUnidad = useMutation({
     mutationFn: async (dto: {
       programaBloqueId: number;
@@ -166,6 +172,36 @@ function ConfiguracionMaterias() {
     },
     onSuccess: (u) => {
       alLograr(`Unidad creada (${String(u.id)}).`);
+    },
+    onError: alFallar,
+  });
+
+  // Editar unidad (PATCH /unidades/:id, S4 preceptoria-y-edicion): nombre y
+  // letra de jerarquía — todo lo que crea el docente es editable.
+  const [editandoUnidad, setEditandoUnidad] = useState<number | null>(null);
+  const [uEditNombre, setUEditNombre] = useState('');
+  const [uEditLetra, setUEditLetra] = useState('');
+  const actualizarUnidad = useMutation({
+    mutationFn: async (dto: {
+      unidadId: number;
+      nombre: string;
+      letraJerarquia: string | null;
+    }) => {
+      const res = await apiFetch(`/unidades/${String(dto.unidadId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          nombre: dto.nombre,
+          ...(dto.letraJerarquia !== null ? { letraJerarquia: dto.letraJerarquia } : {}),
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as { id: number };
+    },
+    onSuccess: (u) => {
+      setEditandoUnidad(null);
+      alLograr(`Unidad ${String(u.id)} actualizada.`);
     },
     onError: alFallar,
   });
@@ -199,6 +235,36 @@ function ConfiguracionMaterias() {
     },
     onSuccess: (t) => {
       alLograr(`Tema creado (${String(t.id)}).`);
+    },
+    onError: alFallar,
+  });
+
+  // Editar tema (PATCH /temas/:id, S4 preceptoria-y-edicion): nombre y
+  // número de jerarquía — edición habilitada en todo lo que crea el docente.
+  const [editandoTema, setEditandoTema] = useState<number | null>(null);
+  const [tEditNombre, setTEditNombre] = useState('');
+  const [tEditNumero, setTEditNumero] = useState('');
+  const actualizarTema = useMutation({
+    mutationFn: async (dto: {
+      temaId: number;
+      nombre: string;
+      numeroJerarquia: number | null;
+    }) => {
+      const res = await apiFetch(`/temas/${String(dto.temaId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          nombre: dto.nombre,
+          ...(dto.numeroJerarquia !== null ? { numeroJerarquia: dto.numeroJerarquia } : {}),
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as { id: number };
+    },
+    onSuccess: (t) => {
+      setEditandoTema(null);
+      alLograr(`Tema ${String(t.id)} actualizado.`);
     },
     onError: alFallar,
   });
@@ -308,22 +374,30 @@ function ConfiguracionMaterias() {
     adjuntarBloque.mutate({ programaId, bloqueContenidoId: Number(bloqueAdjunto) });
   }
 
-  function onCrearUnidad(pbId: number) {
+  function onCrearUnidad() {
     setAccionError(null);
     setAccionOk(null);
-    const nombre = (unidadNombre[pbId] ?? '').trim();
+    // S5: el bloque es obligatorio pero SIN preselección — se niega sin
+    // elección explícita del usuario.
+    if (unidadBloque === '') {
+      setAccionError('Elegí el bloque al que pertenece la unidad (es obligatorio).');
+      return;
+    }
+    const nombre = unidadNombre.trim();
     if (nombre === '') {
       setAccionError('El nombre de la unidad es obligatorio.');
       return;
     }
-    const letra = (unidadLetra[pbId] ?? '').trim();
+    const letra = unidadLetra.trim();
     crearUnidad.mutate({
-      programaBloqueId: pbId,
+      programaBloqueId: Number(unidadBloque),
       nombre,
       ...(letra !== '' ? { letraJerarquia: letra } : {}),
     });
-    setUnidadNombre((prev) => ({ ...prev, [pbId]: '' }));
-    setUnidadLetra((prev) => ({ ...prev, [pbId]: '' }));
+    // Solo se limpian nombre/letra: el bloque elegido lo mantiene el
+    // usuario (nunca lo completa el código).
+    setUnidadNombre('');
+    setUnidadLetra('');
   }
 
   function onCrearTema(unidadId: number) {
@@ -460,6 +534,65 @@ function ConfiguracionMaterias() {
             </section>
           )}
 
+          {bloques.length > 0 && (
+            <section style={{ marginTop: '1rem' }}>
+              <h3>Nueva unidad</h3>
+              <p style={{ color: '#555' }}>
+                El bloque es obligatorio y no se preselecciona: elegilo vos.
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onCrearUnidad();
+                }}
+              >
+                <label>
+                  Bloque
+                  <br />
+                  <select
+                    value={unidadBloque}
+                    onChange={(e) => setUnidadBloque(e.target.value)}
+                    required
+                  >
+                    <option value="">elegí un bloque…</option>
+                    {bloques.map((pb) => (
+                      <option key={pb.id} value={String(pb.id)}>
+                        {pb.codigo} — {pb.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </label>{' '}
+                <label>
+                  Nombre de la unidad
+                  <br />
+                  <input
+                    type="text"
+                    placeholder="nombre de la unidad…"
+                    value={unidadNombre}
+                    onChange={(e) => setUnidadNombre(e.target.value)}
+                    size={28}
+                    maxLength={200}
+                  />
+                </label>{' '}
+                <label>
+                  Letra (opcional)
+                  <br />
+                  <input
+                    type="text"
+                    placeholder="letra"
+                    value={unidadLetra}
+                    onChange={(e) => setUnidadLetra(e.target.value)}
+                    size={10}
+                    maxLength={10}
+                  />
+                </label>{' '}
+                <button type="submit" disabled={crearUnidad.isPending}>
+                  Agregar unidad
+                </button>
+              </form>
+            </section>
+          )}
+
           {accionError !== null && (
             <p role="alert" style={{ color: '#b00020' }}>
               {accionError}
@@ -507,44 +640,167 @@ function ConfiguracionMaterias() {
                           marginBottom: '0.5rem',
                         }}
                       >
-                        <strong>
-                          {u.letraJerarquia !== null && u.letraJerarquia !== ''
-                            ? `${u.letraJerarquia} — `
-                            : ''}
-                          {u.nombre}
-                        </strong>{' '}
-                        <button
-                          type="button"
-                          disabled={eliminarUnidad.isPending}
-                          onClick={() => {
-                            setAccionError(null);
-                            setAccionOk(null);
-                            eliminarUnidad.mutate(u.id);
-                          }}
-                        >
-                          Eliminar unidad
-                        </button>
+                        {editandoUnidad === u.id ? (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              setAccionError(null);
+                              setAccionOk(null);
+                              const nombre = uEditNombre.trim();
+                              if (nombre === '') {
+                                setAccionError('El nombre de la unidad es obligatorio.');
+                                return;
+                              }
+                              const letra = uEditLetra.trim();
+                              actualizarUnidad.mutate({
+                                unidadId: u.id,
+                                nombre,
+                                letraJerarquia: letra !== '' ? letra : null,
+                              });
+                            }}
+                          >
+                            <input
+                              type="text"
+                              value={uEditNombre}
+                              onChange={(e) => setUEditNombre(e.target.value)}
+                              size={28}
+                              maxLength={200}
+                              required
+                            />{' '}
+                            <input
+                              type="text"
+                              placeholder="letra"
+                              value={uEditLetra}
+                              onChange={(e) => setUEditLetra(e.target.value)}
+                              size={10}
+                              maxLength={10}
+                            />{' '}
+                            <button type="submit" disabled={actualizarUnidad.isPending}>
+                              Guardar
+                            </button>{' '}
+                            <button type="button" onClick={() => setEditandoUnidad(null)}>
+                              Cancelar
+                            </button>
+                          </form>
+                        ) : (
+                          <>
+                            <strong>
+                              {u.letraJerarquia !== null && u.letraJerarquia !== ''
+                                ? `${u.letraJerarquia} — `
+                                : ''}
+                              {u.nombre}
+                            </strong>{' '}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAccionError(null);
+                                setAccionOk(null);
+                                setEditandoUnidad(u.id);
+                                setUEditNombre(u.nombre);
+                                setUEditLetra(u.letraJerarquia ?? '');
+                              }}
+                            >
+                              Editar
+                            </button>{' '}
+                            <button
+                              type="button"
+                              disabled={eliminarUnidad.isPending}
+                              onClick={() => {
+                                setAccionError(null);
+                                setAccionOk(null);
+                                eliminarUnidad.mutate(u.id);
+                              }}
+                            >
+                              Eliminar
+                            </button>
+                          </>
+                        )}
                         {u.temas.length > 0 && (
                           <ul>
-                            {u.temas.map((t) => (
-                              <li key={t.id}>
-                                {t.numeroJerarquia !== null
-                                  ? `${String(t.numeroJerarquia)}. `
-                                  : ''}
-                                {t.nombre}{' '}
-                                <button
-                                  type="button"
-                                  disabled={eliminarTema.isPending}
-                                  onClick={() => {
-                                    setAccionError(null);
-                                    setAccionOk(null);
-                                    eliminarTema.mutate(t.id);
-                                  }}
-                                >
-                                  Eliminar
-                                </button>
-                              </li>
-                            ))}
+                            {u.temas.map((t) =>
+                              editandoTema === t.id ? (
+                                <li key={t.id}>
+                                  <form
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      setAccionError(null);
+                                      setAccionOk(null);
+                                      const nombre = tEditNombre.trim();
+                                      if (nombre === '') {
+                                        setAccionError('El nombre del tema es obligatorio.');
+                                        return;
+                                      }
+                                      const numero = tEditNumero.trim();
+                                      actualizarTema.mutate({
+                                        temaId: t.id,
+                                        nombre,
+                                        numeroJerarquia:
+                                          numero !== '' && !Number.isNaN(Number(numero))
+                                            ? Number(numero)
+                                            : null,
+                                      });
+                                    }}
+                                  >
+                                    <input
+                                      type="text"
+                                      value={tEditNombre}
+                                      onChange={(e) => setTEditNombre(e.target.value)}
+                                      size={28}
+                                      maxLength={200}
+                                      required
+                                    />{' '}
+                                    <input
+                                      type="text"
+                                      placeholder="nº"
+                                      value={tEditNumero}
+                                      onChange={(e) => setTEditNumero(e.target.value)}
+                                      size={4}
+                                      maxLength={10}
+                                    />{' '}
+                                    <button type="submit" disabled={actualizarTema.isPending}>
+                                      Guardar
+                                    </button>{' '}
+                                    <button type="button" onClick={() => setEditandoTema(null)}>
+                                      Cancelar
+                                    </button>
+                                  </form>
+                                </li>
+                              ) : (
+                                <li key={t.id}>
+                                  {t.numeroJerarquia !== null
+                                    ? `${String(t.numeroJerarquia)}. `
+                                    : ''}
+                                  {t.nombre}{' '}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAccionError(null);
+                                      setAccionOk(null);
+                                      setEditandoTema(t.id);
+                                      setTEditNombre(t.nombre);
+                                      setTEditNumero(
+                                        t.numeroJerarquia !== null
+                                          ? String(t.numeroJerarquia)
+                                          : '',
+                                      );
+                                    }}
+                                  >
+                                    Editar
+                                  </button>{' '}
+                                  <button
+                                    type="button"
+                                    disabled={eliminarTema.isPending}
+                                    onClick={() => {
+                                      setAccionError(null);
+                                      setAccionOk(null);
+                                      eliminarTema.mutate(t.id);
+                                    }}
+                                  >
+                                    Eliminar
+                                  </button>
+                                </li>
+                              ),
+                            )}
                           </ul>
                         )}
                         <form
@@ -724,47 +980,253 @@ function ConfiguracionMaterias() {
                     ))}
                   </ul>
                 )}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    onCrearUnidad(pb.id);
-                  }}
-                >
-                  <input
-                    type="text"
-                    placeholder="nombre de la unidad…"
-                    value={unidadNombre[pb.id] ?? ''}
-                    onChange={(e) =>
-                      setUnidadNombre((prev) => ({
-                        ...prev,
-                        [pb.id]: e.target.value,
-                      }))
-                    }
-                    size={28}
-                    maxLength={200}
-                  />{' '}
-                  <input
-                    type="text"
-                    placeholder="letra (opcional)"
-                    value={unidadLetra[pb.id] ?? ''}
-                    onChange={(e) =>
-                      setUnidadLetra((prev) => ({
-                        ...prev,
-                        [pb.id]: e.target.value,
-                      }))
-                    }
-                    size={10}
-                    maxLength={10}
-                  />{' '}
-                  <button type="submit" disabled={crearUnidad.isPending}>
-                    Agregar unidad
-                  </button>
-                </form>
               </section>
             ))
+          )}
+
+          {programaId !== null && (
+            <PropuestasSaberes
+              programaId={programaId}
+              bloques={bloques}
+              saberes={saberes.data ?? null}
+              saberesError={saberes.isError ? saberes.error.message : null}
+            />
           )}
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * S6 (preceptoria-y-edicion): «Propuestas de saber» del programa — las
+ * pendientes primero; cada una se resuelve desde acá (vincular un saber
+ * existente del programa o crear el saber nuevo en una unidad).
+ */
+function PropuestasSaberes({
+  programaId,
+  bloques,
+  saberes,
+  saberesError,
+}: {
+  programaId: number;
+  bloques: BloqueCatalogo[];
+  saberes: SaberItem[] | null;
+  saberesError: string | null;
+}) {
+  const queryClient = useQueryClient();
+
+  const propuestas = useQuery({
+    queryKey: ['programas', String(programaId), 'propuestas'],
+    queryFn: async (): Promise<PropuestaItem[]> => {
+      const res = await apiFetch(`/programas/${String(programaId)}/propuestas`);
+      if (!res.ok) {
+        // 403 solo el dueño del programa (o ADMIN) — detalle verbatim.
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as PropuestaItem[];
+    },
+    retry: false,
+  });
+
+  const [resolviendo, setResolviendo] = useState<number | null>(null);
+  const [rAccion, setRAccion] = useState<'vincular' | 'crear'>('vincular');
+  const [rSaber, setRSaber] = useState('');
+  const [rUnidad, setRUnidad] = useState('');
+  const [rError, setRError] = useState<string | null>(null);
+  const [rOk, setROk] = useState<string | null>(null);
+
+  const resolver = useMutation({
+    mutationFn: async (dto: {
+      propuestaId: number;
+      accion: 'vincular' | 'crear';
+      saberId?: number;
+      unidadId?: number;
+    }) => {
+      const res = await apiFetch(`/propuestas-saber/${String(dto.propuestaId)}/resolver`, {
+        method: 'POST',
+        body: JSON.stringify({
+          accion: dto.accion,
+          ...(dto.saberId !== undefined ? { saberId: dto.saberId } : {}),
+          ...(dto.unidadId !== undefined ? { unidadId: dto.unidadId } : {}),
+        }),
+      });
+      if (!res.ok) {
+        // 409 ya resuelta / 422 saber o unidad de otro programa — verbatim.
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as { id: number; estadoRevision: string; saberId: number | null };
+    },
+    onSuccess: (p) => {
+      setROk(`Propuesta ${String(p.id)} ${p.estadoRevision}.`);
+      setRError(null);
+      setResolviendo(null);
+      queryClient.invalidateQueries({
+        queryKey: ['programas', String(programaId), 'propuestas'],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['programas', String(programaId), 'saberes'],
+      });
+    },
+    onError: (err: Error) => {
+      setRError(err.message);
+      setROk(null);
+    },
+  });
+
+  function onResolver(e: FormEvent<HTMLFormElement>, propuestaId: number) {
+    e.preventDefault();
+    setRError(null);
+    setROk(null);
+    if (rAccion === 'vincular') {
+      if (rSaber === '') {
+        setRError('Elegí el saber existente del programa para vincular.');
+        return;
+      }
+      resolver.mutate({ propuestaId, accion: 'vincular', saberId: Number(rSaber) });
+    } else {
+      if (rUnidad === '') {
+        setRError('Elegí la unidad del programa donde crear el saber.');
+        return;
+      }
+      resolver.mutate({ propuestaId, accion: 'crear', unidadId: Number(rUnidad) });
+    }
+  }
+
+  // Pendientes primero; dentro de cada grupo, orden de la API (por id).
+  const ordenadas = [...(propuestas.data ?? [])].sort(
+    (a, b) =>
+      (a.estadoRevision === 'pendiente' ? 0 : 1) - (b.estadoRevision === 'pendiente' ? 0 : 1),
+  );
+
+  return (
+    <section style={{ marginTop: '2rem' }}>
+      <h3>Propuestas de saber</h3>
+      <p style={{ color: '#555' }}>
+        Las propuestas del libro de aula / Registros de este programa; las
+        pendientes primero. Vincular une una existente; crear da de alta el
+        saber nuevo en la unidad que elijas.
+      </p>
+      {propuestas.isPending ? (
+        <p>Cargando propuestas…</p>
+      ) : propuestas.isError ? (
+        <p role="alert" style={{ color: '#b00020' }}>
+          {propuestas.error.message}
+        </p>
+      ) : ordenadas.length === 0 ? (
+        <p style={{ color: '#777' }}>Sin propuestas para este programa todavía.</p>
+      ) : (
+        <ul style={{ listStyle: 'none', paddingLeft: 0 }}>
+          {ordenadas.map((p) => (
+            <li
+              key={p.id}
+              style={{
+                border: '1px solid #ddd',
+                padding: '0.5rem 1rem',
+                marginBottom: '0.5rem',
+              }}
+            >
+              <strong>
+                #{String(p.id)} {p.texto}
+              </strong>
+              <br />
+              <span style={{ color: '#555' }}>
+                {p.autor.apellido}, {p.autor.nombre} · origen {p.origen}
+                {p.temaNombre !== null ? ` · tema: ${p.temaNombre}` : ''} ·{' '}
+                {p.estadoRevision === 'pendiente'
+                  ? 'PENDIENTE'
+                  : `${p.estadoRevision}${
+                      p.saberIdentificadorEstable !== null
+                        ? ` → ${p.saberIdentificadorEstable}`
+                        : ''
+                    }`}
+              </span>
+              {p.estadoRevision === 'pendiente' &&
+                (resolviendo === p.id ? (
+                  <form
+                    onSubmit={(e) => onResolver(e, p.id)}
+                    style={{ marginTop: '0.5rem' }}
+                  >
+                    <label>
+                      Acción
+                      <br />
+                      <select
+                        value={rAccion}
+                        onChange={(e) =>
+                          setRAccion(e.target.value as 'vincular' | 'crear')
+                        }
+                      >
+                        <option value="vincular">vincular saber existente</option>
+                        <option value="crear">crear saber nuevo</option>
+                      </select>
+                    </label>{' '}
+                    {rAccion === 'vincular' ? (
+                      <label>
+                        Saber del programa
+                        <br />
+                        <select value={rSaber} onChange={(e) => setRSaber(e.target.value)}>
+                          <option value="">elegí…</option>
+                          {(saberes ?? []).map((s) => (
+                            <option key={s.id} value={String(s.id)}>
+                              {s.identificadorEstable} —{' '}
+                              {s.texto.length > 60 ? `${s.texto.slice(0, 60)}…` : s.texto}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <label>
+                        Unidad destino
+                        <br />
+                        <select value={rUnidad} onChange={(e) => setRUnidad(e.target.value)}>
+                          <option value="">elegí…</option>
+                          {bloques.flatMap((pb) =>
+                            pb.unidades.map((u) => (
+                              <option key={u.id} value={String(u.id)}>
+                                {pb.codigo} · {u.nombre}
+                              </option>
+                            )),
+                          )}
+                        </select>
+                      </label>
+                    )}{' '}
+                    <button type="submit" disabled={resolver.isPending}>
+                      {resolver.isPending ? 'Resolviendo…' : 'Resolver'}
+                    </button>{' '}
+                    <button type="button" onClick={() => setResolviendo(null)}>
+                      Cancelar
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRError(null);
+                      setROk(null);
+                      setResolviendo(p.id);
+                      setRAccion('vincular');
+                      setRSaber('');
+                      setRUnidad('');
+                    }}
+                  >
+                    Resolver…
+                  </button>
+                ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      {saberesError !== null && (
+        <p role="alert" style={{ color: '#b00020' }}>
+          {saberesError}
+        </p>
+      )}
+      {rError !== null && (
+        <p role="alert" style={{ color: '#b00020' }}>
+          {rError}
+        </p>
+      )}
+      {rOk !== null && <p style={{ color: '#0a7a0a' }}>{rOk}</p>}
+    </section>
   );
 }

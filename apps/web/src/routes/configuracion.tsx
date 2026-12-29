@@ -75,6 +75,15 @@ function BloquesContenidos() {
   const [bloqueError, setBloqueError] = useState<string | null>(null);
   const [bloqueOk, setBloqueOk] = useState<string | null>(null);
 
+  // S1 (preceptoria-y-edicion): edición inline del bloque de la fila —
+  // codigo, nombre, ciclo formativo y cuatrimestre; el ciclo lectivo queda
+  // fijo (no se toca al editar). Sin preselección automática: arranca vacío.
+  const [editandoBloque, setEditandoBloque] = useState<number | null>(null);
+  const [ebCodigo, setEbCodigo] = useState('');
+  const [ebNombre, setEbNombre] = useState('');
+  const [ebCicloFormativo, setEbCicloFormativo] = useState('');
+  const [ebCuatrimestre, setEbCuatrimestre] = useState('1');
+
   // S8: el ciclo lectivo hereda por defecto el ciclo abierto (salvo elección
   // explícita del usuario: solo se preselecciona mientras el campo está vacío).
   useEffect(() => {
@@ -106,6 +115,41 @@ function BloquesContenidos() {
       setBloqueError(null);
       setBcCodigo('');
       setBcNombre('');
+      queryClient.invalidateQueries({ queryKey: ['catalogo', '/bloques-contenido'] });
+    },
+    onError: (err: Error) => {
+      setBloqueError(err.message);
+      setBloqueOk(null);
+    },
+  });
+
+  const actualizarBloque = useMutation({
+    mutationFn: async (dto: {
+      id: number;
+      codigo: string;
+      nombre: string;
+      cicloFormativo: string;
+      cuatrimestre: number;
+    }) => {
+      const res = await apiFetch(`/bloques-contenido/${String(dto.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          codigo: dto.codigo,
+          nombre: dto.nombre,
+          cicloFormativo: dto.cicloFormativo,
+          cuatrimestre: dto.cuatrimestre,
+        }),
+      });
+      if (!res.ok) {
+        // 409 (unicidad ciclo+codigo) / 400 (DTO): detalle verbatim.
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as BloqueContenidoItem;
+    },
+    onSuccess: (b) => {
+      setBloqueOk(`Bloque ${b.codigo} actualizado.`);
+      setBloqueError(null);
+      setEditandoBloque(null);
       queryClient.invalidateQueries({ queryKey: ['catalogo', '/bloques-contenido'] });
     },
     onError: (err: Error) => {
@@ -152,6 +196,36 @@ function BloquesContenidos() {
       codigo: bcCodigo.trim(),
       nombre: bcNombre.trim(),
     });
+  }
+
+  function onEditarBloque(e: FormEvent<HTMLFormElement>, id: number) {
+    e.preventDefault();
+    setBloqueError(null);
+    setBloqueOk(null);
+    const codigo = ebCodigo.trim();
+    const nombre = ebNombre.trim();
+    const cicloFormativo = ebCicloFormativo.trim();
+    if (codigo === '' || nombre === '' || cicloFormativo === '') {
+      setBloqueError('Código, nombre y ciclo formativo son obligatorios.');
+      return;
+    }
+    actualizarBloque.mutate({
+      id,
+      codigo,
+      nombre,
+      cicloFormativo,
+      cuatrimestre: Number(ebCuatrimestre),
+    });
+  }
+
+  function comenzarEdicion(b: BloqueContenidoItem) {
+    setBloqueError(null);
+    setBloqueOk(null);
+    setEditandoBloque(b.id);
+    setEbCodigo(b.codigo);
+    setEbNombre(b.nombre);
+    setEbCicloFormativo(b.cicloFormativo);
+    setEbCuatrimestre(String(b.cuatrimestre));
   }
 
   // Ciclo lectivo (año) de cada bloque: ids → año del catálogo (S1).
@@ -253,32 +327,98 @@ function BloquesContenidos() {
             </tr>
           </thead>
           <tbody>
-            {(bloques.data ?? []).map((b) => (
-              <tr key={b.id}>
-                <td style={td}>{b.codigo}</td>
-                <td style={td}>{b.nombre}</td>
-                <td style={td}>
-                  {anioCiclo.get(b.cicloLectivoId) ?? String(b.cicloLectivoId)}
-                </td>
-                <td style={td}>{b.cicloFormativo}</td>
-                <td style={td}>
-                  {b.cuatrimestre === 1 ? '1º' : '2º'}
-                </td>
-                <td style={td}>
-                  <button
-                    type="button"
-                    disabled={eliminarBloque.isPending}
-                    onClick={() => {
-                      setBloqueError(null);
-                      setBloqueOk(null);
-                      eliminarBloque.mutate(b.id);
-                    }}
-                  >
-                    Eliminar
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {(bloques.data ?? []).map((b) =>
+              editandoBloque === b.id ? (
+                <tr key={b.id}>
+                  <td style={td} colSpan={6}>
+                    <form onSubmit={(e) => onEditarBloque(e, b.id)}>
+                      <strong>Editando bloque {b.codigo}</strong> (ciclo lectivo{' '}
+                      {anioCiclo.get(b.cicloLectivoId) ?? String(b.cicloLectivoId)} — fijo)
+                      <br />
+                      <label>
+                        Código
+                        <br />
+                        <input
+                          type="text"
+                          value={ebCodigo}
+                          onChange={(e) => setEbCodigo(e.target.value)}
+                          size={8}
+                          maxLength={20}
+                          required
+                        />
+                      </label>{' '}
+                      <label>
+                        Nombre
+                        <br />
+                        <input
+                          type="text"
+                          value={ebNombre}
+                          onChange={(e) => setEbNombre(e.target.value)}
+                          size={32}
+                          maxLength={200}
+                          required
+                        />
+                      </label>{' '}
+                      <label>
+                        Ciclo formativo
+                        <br />
+                        <input
+                          type="text"
+                          value={ebCicloFormativo}
+                          onChange={(e) => setEbCicloFormativo(e.target.value)}
+                          size={10}
+                          maxLength={50}
+                          required
+                        />
+                      </label>{' '}
+                      <label>
+                        Cuatrimestre
+                        <br />
+                        <select
+                          value={ebCuatrimestre}
+                          onChange={(e) => setEbCuatrimestre(e.target.value)}
+                        >
+                          <option value="1">1.er cuatrimestre</option>
+                          <option value="2">2.º cuatrimestre</option>
+                        </select>
+                      </label>{' '}
+                      <button type="submit" disabled={actualizarBloque.isPending}>
+                        {actualizarBloque.isPending ? 'Guardando…' : 'Guardar'}
+                      </button>{' '}
+                      <button type="button" onClick={() => setEditandoBloque(null)}>
+                        Cancelar
+                      </button>
+                    </form>
+                  </td>
+                </tr>
+              ) : (
+                <tr key={b.id}>
+                  <td style={td}>{b.codigo}</td>
+                  <td style={td}>{b.nombre}</td>
+                  <td style={td}>
+                    {anioCiclo.get(b.cicloLectivoId) ?? String(b.cicloLectivoId)}
+                  </td>
+                  <td style={td}>{b.cicloFormativo}</td>
+                  <td style={td}>{b.cuatrimestre === 1 ? '1º' : '2º'}</td>
+                  <td style={td}>
+                    <button
+                      type="button"
+                      disabled={eliminarBloque.isPending}
+                      onClick={() => {
+                        setBloqueError(null);
+                        setBloqueOk(null);
+                        eliminarBloque.mutate(b.id);
+                      }}
+                    >
+                      Eliminar
+                    </button>{' '}
+                    <button type="button" onClick={() => comenzarEdicion(b)}>
+                      Editar
+                    </button>
+                  </td>
+                </tr>
+              ),
+            )}
           </tbody>
         </table>
       )}

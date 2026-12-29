@@ -213,6 +213,83 @@ export interface CursoItem {
   numero: number;
 }
 
+/* ── Tipos de asignaciones y horarios (preceptoria-y-edicion S3) ──────── */
+
+/** Usuario activo del listado por rol (GET /usuarios?rol=…). */
+export interface UsuarioItem {
+  id: number;
+  dni: string;
+  nombre: string;
+  apellido: string;
+  rol: string;
+  activo: boolean;
+}
+
+/** División del catálogo (GET /divisiones). */
+export interface DivisionItem {
+  id: number;
+  cursoId: number;
+  turnoId: number;
+  nombre: string;
+}
+
+/** Comisión con materia y división unidas (GET /comisiones, S3). */
+export interface ComisionItem {
+  id: number;
+  materiaId: number;
+  divisionId: number;
+  materia: { id: number; nombre: string };
+  division: { id: number; nombre: string };
+}
+
+/** Asignación docente (GET /asignaciones-docente?comisionId=…, S3). */
+export interface AsignacionDocenteItem {
+  id: number;
+  usuarioId: number;
+  comisionId: number;
+  vigenciaDesde: string;
+  vigenciaHasta: string | null;
+}
+
+/** Bloque horario de una división (GET/POST /bloques-horario, S3). */
+export interface BloqueHorarioItem {
+  id: number;
+  divisionId: number;
+  diaSemana: number;
+  horaInicio: string;
+  duracionMinutos: number;
+}
+
+/** Asignación horaria de una comisión (GET /comisiones/:id/asignaciones-horario). */
+export interface AsignacionHorariaItem {
+  id: number;
+  bloqueHorarioId: number;
+  comisionId: number;
+  divisionId: number;
+  vigenciaDesde: string;
+  vigenciaHasta: string | null;
+  bloque: {
+    id: number;
+    diaSemana: number;
+    horaInicio: string;
+    duracionMinutos: number;
+  };
+}
+
+/** Propuesta de saber del programa (GET /programas/:id/propuestas, S6). */
+export interface PropuestaItem {
+  id: number;
+  texto: string;
+  origen: string;
+  estadoRevision: string;
+  autor: { id: number; nombre: string; apellido: string };
+  temaId: number | null;
+  temaNombre: string | null;
+  saberId: number | null;
+  saberIdentificadorEstable: string | null;
+  createdAt: string;
+}
+
 /* ── Tipos de saberes y trayectoria (T1/T2/T4) ───────────────────────── */
 
 /** Saber del catálogo del programa (S1, GET /programas/:id/saberes). */
