@@ -24,6 +24,9 @@ import {
   registroNotaRevision,
   saber,
   seguimientoSaber,
+  tema,
+  temaSaber,
+  unidad,
   valorNota,
 } from '../../db/schema';
 import { traducirErrorPg } from '../../common/db-errors';
@@ -103,13 +106,20 @@ export class RegistrosService {
             escala: '1-10',
             orden: await this.siguienteOrden(tx, comisionId),
             fecha: data.fecha,
+            hora: data.hora ?? null,
             programaBloqueId: data.programaBloqueId,
           })
           .returning();
         // returning() de un INSERT simple siempre trae una fila.
         const columna = fila as typeof columnaNota.$inferSelect;
         const tags = await this.reemplazarTags(tx, columna.id, data.saberIds);
-        return this.aColumnaVista(columna, tags, await this.bloqueDe(columna.programaBloqueId));
+        const contenidos = await this.contenidosDeColumnas(tx, [columna.id]);
+        return this.aColumnaVista(
+          columna,
+          tags,
+          await this.bloqueDe(columna.programaBloqueId),
+          contenidos.get(columna.id) ?? { unidades: [], temas: [] },
+        );
       });
     } catch (error) {
       traducirErrorPg(error);
@@ -156,6 +166,8 @@ export class RegistrosService {
         const cambios: Partial<typeof columnaNota.$inferInsert> = { updatedAt: ahora };
         if (data.encabezado !== undefined) cambios.encabezado = data.encabezado;
         if (data.fecha !== undefined) cambios.fecha = data.fecha;
+        // S4: hora null explícito limpia la hora de la columna.
+        if (data.hora !== undefined) cambios.hora = data.hora;
         if (data.programaBloqueId !== undefined) {
           cambios.programaBloqueId = data.programaBloqueId;
         }
@@ -169,10 +181,12 @@ export class RegistrosService {
           await this.reemplazarTags(tx, columnaId, data.saberIds);
         }
         const tags = await this.tagsDeColumnas(tx, [columnaId]);
+        const contenidos = await this.contenidosDeColumnas(tx, [columnaId]);
         return this.aColumnaVista(
           fila,
           tags.get(columnaId) ?? [],
           await this.bloqueDe(fila.programaBloqueId),
+          contenidos.get(columnaId) ?? { unidades: [], temas: [] },
         );
       });
     } catch (error) {
@@ -213,7 +227,11 @@ export class RegistrosService {
    * comision_saber); la evidencia MÁS RECIENTE por (matrícula, columna,
    * saber) gana. Lectura: docente de la comisión o Preceptoría (ADR 0008).
    */
-  async matriz(usuario: UsuarioAutenticado, comisionId: number): Promise<MatrizRegistros> {
+  async matriz(
+    usuario: UsuarioAutenticado,
+    comisionId: number,
+    soloPendientes = false,
+  ): Promise<MatrizRegistros> {
     const com = await this.curso.comisionO404(comisionId);
     await this.curso.exigirLecturaComision(usuario, comisionId);
 
@@ -316,20 +334,29 @@ export class RegistrosService {
         alumno: { nombre: f.alumnoNombre, apellido: f.alumnoApellido },
         celdas: columnas.map((c) => {
           const valor = valorPorCelda.get(`${String(f.matriculaId)}:${String(c.id)}`);
+          // S4: etiqueta visible por saber (identificador + texto) para los
+          // chips de la web; con soloPendientes quedan solo los adeudados
+          // (estado !== 'apropiado') — el filtrado por alumno que pide el
+          // documento para recuperatorios («1.4»).
+          const saberes = c.saberes.map((s) => {
+            const estado = estadoPorSaberCelda.get(
+              `${String(f.matriculaId)}:${String(c.id)}:${String(s.comisionSaberId)}`,
+            );
+            return {
+              comisionSaberId: s.comisionSaberId,
+              identificadorEstable: s.identificadorEstable,
+              texto: s.texto,
+              estado: (estado?.estado ?? 'sin_evaluar') as EstadoSeguimiento,
+              fecha: estado?.fecha ?? null,
+            };
+          });
           return {
             columnaId: c.id,
             valor: valor?.valor ?? null,
             tipoValor: valor?.tipoValor ?? null,
-            saberes: c.saberes.map((s) => {
-              const estado = estadoPorSaberCelda.get(
-                `${String(f.matriculaId)}:${String(c.id)}:${String(s.comisionSaberId)}`,
-              );
-              return {
-                comisionSaberId: s.comisionSaberId,
-                estado: estado?.estado ?? 'sin_evaluar',
-                fecha: estado?.fecha ?? null,
-              };
-            }),
+            saberes: soloPendientes
+              ? saberes.filter((s) => s.estado !== 'apropiado')
+              : saberes,
           };
         }),
       })),
@@ -350,7 +377,12 @@ export class RegistrosService {
    * - cada marca de saber transiciona el seguimiento vigente de (matrícula,
    *   comision_saber) reutilizando la lógica de seguimiento.service
    *   (historial + evidencia origen 'registro_nota' apuntando al
-   *   registro_nota nuevo, resultado = el valor guardado).
+   *   registro_nota nuevo, resultado = el valor guardado);
+   * - S4 («Acreditar tema completo»): acreditarTema valida que el tema sea
+   *   alcanzable desde los saberes taggeados (algún tag vinculado al tema
+   *   vía tema_saber, 422 si no) y aplica el estado a TODOS los tags de
+   *   ese tema (una transición cada uno, misma transacción; las marcas
+   *   manuales de esos mismos saberes se descartan para no duplicar).
    * Si saberes se omite, solo se guarda la nota (L2).
    */
   async guardarCelda(
@@ -392,6 +424,36 @@ export class RegistrosService {
           throw new UnprocessableEntityException(
             `los saberes ${fuera.map((m) => String(m.comisionSaberId)).join(', ')} no están etiquetados en la columna ${String(data.columnaId)}`,
           );
+        }
+
+        // S4 («Acreditar tema completo», R2.1.1 «5.»): el tema debe ser
+        // alcanzable desde los saberes TAGGEADOS de la columna (algún
+        // saber etiquetado vinculado a ese tema vía tema_saber); 422 si no.
+        // El estado se aplica a TODOS los saberes taggeados del tema (una
+        // transición cada uno, misma transacción); las marcas manuales de
+        // esos mismos saberes se descartan — la acreditación completa gana
+        // y no se duplica la transición («Acreditación parcial» = chips).
+        const saberesDelTema = new Set<number>();
+        if (data.acreditarTema !== undefined) {
+          const vinculados = await tx
+            .select({ comisionSaberId: columnaSaber.comisionSaberId })
+            .from(columnaSaber)
+            .innerJoin(comisionSaber, eq(columnaSaber.comisionSaberId, comisionSaber.id))
+            .innerJoin(temaSaber, eq(temaSaber.saberId, comisionSaber.saberId))
+            .where(
+              and(
+                eq(columnaSaber.columnaId, data.columnaId),
+                eq(temaSaber.temaId, data.acreditarTema.temaId),
+              ),
+            );
+          if (vinculados.length === 0) {
+            throw new UnprocessableEntityException(
+              `el tema ${String(data.acreditarTema.temaId)} no se deriva de los saberes etiquetados en la columna ${String(data.columnaId)}`,
+            );
+          }
+          for (const v of vinculados) {
+            saberesDelTema.add(v.comisionSaberId);
+          }
         }
 
         // S2 (flujo-docente R2.1.1): el valor debe ser un código ACTIVO del
@@ -453,6 +515,9 @@ export class RegistrosService {
         // alimenta la trayectoria).
         const saberes: CeldaGuardada['saberes'] = [];
         for (const marca of marcas) {
+          if (saberesDelTema.has(marca.comisionSaberId)) {
+            continue; // va vía acreditarTema (sin transición duplicada)
+          }
           const { seguimiento: fila, evidenciaId } = await this.seguimiento.aplicarTransicion(
             tx,
             usuario.id,
@@ -471,6 +536,31 @@ export class RegistrosService {
             fecha: fila.fecha,
             evidenciaId,
           });
+        }
+
+        // S4: acreditación del tema completo — TODOS los saberes taggeados
+        // vinculados al tema, misma transacción y misma evidencia de origen.
+        if (data.acreditarTema !== undefined) {
+          for (const comisionSaberId of [...saberesDelTema]) {
+            const { seguimiento: fila, evidenciaId } = await this.seguimiento.aplicarTransicion(
+              tx,
+              usuario.id,
+              data.matriculaId,
+              comisionSaberId,
+              data.acreditarTema.estado,
+              {
+                origenTipo: 'registro_nota',
+                origenId: registro.id,
+                resultado: registro.valor,
+              },
+            );
+            saberes.push({
+              comisionSaberId,
+              estado: fila.estado,
+              fecha: fila.fecha,
+              evidenciaId,
+            });
+          }
         }
 
         return {
@@ -609,7 +699,9 @@ export class RegistrosService {
     if (filas.length === 0) {
       return [];
     }
-    const tags = await this.tagsDeColumnas(cliente, filas.map((f) => f.columna.id));
+    const columnaIds = filas.map((f) => f.columna.id);
+    const tags = await this.tagsDeColumnas(cliente, columnaIds);
+    const contenidos = await this.contenidosDeColumnas(cliente, columnaIds);
     return filas.map((f) =>
       this.aColumnaVista(
         f.columna,
@@ -617,6 +709,7 @@ export class RegistrosService {
         f.bloqueCodigo === null
           ? null
           : { codigo: f.bloqueCodigo, nombre: f.bloqueNombre ?? '' },
+        contenidos.get(f.columna.id) ?? { unidades: [], temas: [] },
       ),
     );
   }
@@ -676,10 +769,55 @@ export class RegistrosService {
     return tags.get(columnaId) ?? [];
   }
 
+  /**
+   * S4 (R2.1.1 «1.4»): unidades y TEMAS evaluados por la columna — texto
+   * visible, no códigos — derivados de los saberes TAGGEADOS vía tema_saber
+   * (distintos por columna). Una query por lote evita N+1; sin tags → []
+   * (los temas solo derivan de los saberes que la columna evalúa).
+   */
+  private async contenidosDeColumnas(
+    cliente: Cliente,
+    columnaIds: number[],
+  ): Promise<Map<number, ContenidosColumna>> {
+    const porColumna = new Map<number, ContenidosColumna>();
+    if (columnaIds.length === 0) {
+      return porColumna;
+    }
+    const filas = await cliente
+      .select({
+        columnaId: columnaSaber.columnaId,
+        unidadId: unidad.id,
+        unidadNombre: unidad.nombre,
+        unidadOrden: unidad.orden,
+        temaId: tema.id,
+        temaNombre: tema.nombre,
+        temaOrden: tema.orden,
+      })
+      .from(columnaSaber)
+      .innerJoin(comisionSaber, eq(columnaSaber.comisionSaberId, comisionSaber.id))
+      .innerJoin(temaSaber, eq(temaSaber.saberId, comisionSaber.saberId))
+      .innerJoin(tema, eq(temaSaber.temaId, tema.id))
+      .innerJoin(unidad, eq(tema.unidadId, unidad.id))
+      .where(inArray(columnaSaber.columnaId, columnaIds))
+      .orderBy(asc(unidad.orden), asc(unidad.id), asc(tema.orden), asc(tema.id));
+    for (const f of filas) {
+      const contenidos = porColumna.get(f.columnaId) ?? { unidades: [], temas: [] };
+      if (!contenidos.unidades.some((u) => u.id === f.unidadId)) {
+        contenidos.unidades.push({ id: f.unidadId, nombre: f.unidadNombre });
+      }
+      if (!contenidos.temas.some((t) => t.id === f.temaId)) {
+        contenidos.temas.push({ id: f.temaId, nombre: f.temaNombre, unidadId: f.unidadId });
+      }
+      porColumna.set(f.columnaId, contenidos);
+    }
+    return porColumna;
+  }
+
   private aColumnaVista(
     columna: typeof columnaNota.$inferSelect,
     saberes: Array<{ comisionSaberId: number; identificadorEstable: string; texto: string }>,
     bloque: { codigo: string; nombre: string } | null,
+    contenidos: ContenidosColumna,
   ): ColumnaVista {
     return {
       id: columna.id,
@@ -687,9 +825,14 @@ export class RegistrosService {
       identificadorEstable: columna.identificadorEstable,
       encabezado: columna.encabezado,
       fecha: columna.fecha,
+      hora: columna.hora,
       programaBloqueId: columna.programaBloqueId,
       bloque,
       orden: columna.orden,
+      // S4: unidades/temas derivados de los saberes taggeados (texto
+      // visible para la planilla y el botón «Acreditar tema completo»).
+      unidades: contenidos.unidades,
+      temas: contenidos.temas,
       saberes,
     };
   }
@@ -724,6 +867,14 @@ export class RegistrosService {
   }
 }
 
+/** Unidad/tema evaluados por una columna (S4): texto visible, no códigos. */
+export interface ContenidosColumna {
+  /** Unidades DISTINCTAS de los temas derivados de los saberes taggeados. */
+  unidades: Array<{ id: number; nombre: string }>;
+  /** Temas DISTINCTOS derivados de los vínculos tema_saber de los tags. */
+  temas: Array<{ id: number; nombre: string; unidadId: number }>;
+}
+
 /** S1 (L1/CB1): columna de evaluación tal como se ve en la planilla. */
 export interface ColumnaVista {
   id: number;
@@ -731,9 +882,14 @@ export interface ColumnaVista {
   identificadorEstable: string;
   encabezado: string;
   fecha: string;
+  /** S4: hora del examen 'HH:MM' (null = sin hora). */
+  hora: string | null;
   programaBloqueId: number;
   bloque: { codigo: string; nombre: string } | null;
   orden: number;
+  /** S4: unidades y temas evaluados, derivados de los saberes taggeados. */
+  unidades: Array<{ id: number; nombre: string }>;
+  temas: Array<{ id: number; nombre: string; unidadId: number }>;
   /** Tags de saberes (columna_saber → comision_saber → saber). */
   saberes: Array<{
     comisionSaberId: number;
@@ -753,9 +909,12 @@ export interface MatrizRegistros {
       columnaId: number;
       valor: string | null;
       tipoValor: string | null;
-      /** Estado por saber TAGGEADO en la columna (S2: manual, L2). */
+      /** Estado por saber TAGGEADO en la columna (S2: manual, L2) con su
+       * etiqueta visible (S4); con ?soloPendientes solo los adeudados. */
       saberes: Array<{
         comisionSaberId: number;
+        identificadorEstable: string;
+        texto: string;
         estado: EstadoSeguimiento;
         fecha: Date | null;
       }>;

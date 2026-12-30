@@ -8,6 +8,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Query,
   Req,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
@@ -88,10 +89,16 @@ export class ColumnasController {
 }
 
 /**
- * S2/S3 (DER §4, L2): la matriz de la comisión y el guardado de celda.
- * La matriz la lee el docente de la comisión o Preceptoría; el guardado
- * es del docente (nota + marcas manuales de saberes en UNA transacción,
- * con las evidencias que alimentan la trayectoria, S5).
+ * S2/S3 (DER §4, L2) + S4 (R2.1.1): la matriz de la comisión y el
+ * guardado de celda. La matriz la lee el docente de la comisión o
+ * Preceptoría; el guardado es del docente (nota + marcas manuales de
+ * saberes en UNA transacción, con las evidencias que alimentan la
+ * trayectoria, S5).
+ *
+ * S4 (recuperatorios): GET ?soloPendientes=true — cada celda muestra
+ * SOLO los saberes adeudados (estado !== 'apropiado'): el filtrado
+ * automático por alumno que pide el documento («1.4»), para no revisar
+ * qué ya acredito en una evaluación recuperatoria.
  */
 @ApiTags('Registros')
 @Controller('comisiones/:id/registros')
@@ -99,8 +106,12 @@ export class ComisionRegistrosController {
   constructor(private readonly registros: RegistrosService) {}
 
   @Get()
-  matriz(@Param('id', ParseIntPipe) id: number, @Req() req: RequestConUsuario) {
-    return this.registros.matriz(usuarioDe(req), id);
+  matriz(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Query('soloPendientes') soloPendientes?: string,
+  ) {
+    return this.registros.matriz(usuarioDe(req), id, soloPendientes === 'true');
   }
 
   /** Guardado de celda: valor + marcas de saberes; 200 con la celda. */

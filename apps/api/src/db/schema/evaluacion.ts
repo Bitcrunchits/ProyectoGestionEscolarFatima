@@ -9,6 +9,7 @@ import {
   jsonb,
   pgTable,
   text,
+  time,
   timestamp,
   unique,
   uniqueIndex,
@@ -59,6 +60,10 @@ export const columnaNota = pgTable(
     // del cuatrimestre del programa de la comisión (S1 de
     // saberes-y-trayectoria: la evaluación se etiqueta al bloque).
     fecha: date('fecha', { mode: 'string' }).notNull(),
+    // S4 (flujo-docente R2.1.1, «1.4»): hora del examen — opcional: la
+    // columna puede crearse solo con la fecha y reeditarse después. Las
+    // columnas existentes quedan null.
+    hora: time('hora'),
     programaBloqueId: integer('programa_bloque_id')
       .notNull()
       .references(() => programaBloque.id, { onDelete: 'restrict' }),

@@ -1,0 +1,1 @@
+ALTER TABLE "columna_nota" ADD COLUMN "hora" time;
