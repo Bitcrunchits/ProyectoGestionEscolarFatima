@@ -12,6 +12,7 @@ import {
 } from '../lib/api';
 import { useMateriasDocente, useProgramaComision, useTrayectoria } from '../lib/consultas';
 import { SeccionRegistros } from '../components/registros';
+import { SeccionCierres } from '../components/cierres';
 
 /** Tope de temas por clase — espejo del backend (curso.dto, DER §3). */
 const TEMAS_MAX = 20;
@@ -442,6 +443,9 @@ function Curso() {
 
       <hr />
       <SeccionRegistros comisionId={comisionId} />
+
+      <hr />
+      <SeccionCierres comisionId={comisionId} />
 
       <hr />
       <section>

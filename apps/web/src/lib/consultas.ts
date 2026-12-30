@@ -2,9 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import {
   apiFetch,
   leerDetalleProblema,
+  type BorradorCorte,
   type CatalogoSaberesComision,
+  type CierresPreceptoria,
   type CicloLectivoItem,
   type ColumnaItem,
+  type CorteItem,
+  type CortesComision,
   type MateriaAsignada,
   type MatrizRegistros,
   type Pagina,
@@ -271,6 +275,100 @@ export function useValoresNota() {
         throw new Error(await leerDetalleProblema(res));
       }
       return (await res.json()) as ValorNotaItem[];
+    },
+    retry: false,
+  });
+}
+
+/* ── Cierres (T4, S5 de flujo-docente-r211) ──────────────────────────── */
+
+/**
+ * S5: cortes del ciclo de la comisión con sus exigidos resueltos (GET
+ * /comisiones/:id/cortes). 401 → null; 403/404 → detalle verbatim.
+ */
+export function useCortesComision(comisionId: number) {
+  return useQuery({
+    queryKey: ['comisiones', String(comisionId), 'cortes'],
+    queryFn: async (): Promise<CortesComision | null> => {
+      const res = await apiFetch(`/comisiones/${String(comisionId)}/cortes`);
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as CortesComision;
+    },
+    retry: false,
+  });
+}
+
+/**
+ * S5: borrador del corte (GET /comisiones/:id/cortes/:corteId) — filas por
+ * matrícula con valoración, comentario, Por revisar y los exigidos con su
+ * estado. Solo con corte elegido; 401 → null.
+ */
+export function useBorradorCorte(comisionId: number, corteId: number | null) {
+  return useQuery({
+    queryKey: ['comisiones', String(comisionId), 'cortes', String(corteId ?? 0), 'borrador'],
+    enabled: corteId !== null,
+    queryFn: async (): Promise<BorradorCorte | null> => {
+      const res = await apiFetch(
+        `/comisiones/${String(comisionId)}/cortes/${String(corteId)}`,
+      );
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as BorradorCorte;
+    },
+    retry: false,
+  });
+}
+
+/**
+ * S5: cortes de un ciclo (GET /ciclos/:id/cortes) — gestión de instancias
+ * de Preceptoría. 401 → null.
+ */
+export function useCortesCiclo(cicloLectivoId: number | null) {
+  return useQuery({
+    queryKey: ['ciclos', String(cicloLectivoId ?? 0), 'cortes'],
+    enabled: cicloLectivoId !== null,
+    queryFn: async (): Promise<CorteItem[] | null> => {
+      const res = await apiFetch(`/ciclos/${String(cicloLectivoId)}/cortes`);
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as CorteItem[];
+    },
+    retry: false,
+  });
+}
+
+/**
+ * S5: cierres confirmados del ciclo para el registro de Preceptoría (GET
+ * /preceptoria/cierres?cicloLectivoId=…). 401 → null; 403 → verbatim.
+ */
+export function useCierresPreceptoria(cicloLectivoId: number | null) {
+  return useQuery({
+    queryKey: ['preceptoria', 'cierres', String(cicloLectivoId ?? 0)],
+    enabled: cicloLectivoId !== null,
+    queryFn: async (): Promise<CierresPreceptoria | null> => {
+      const res = await apiFetch(
+        `/preceptoria/cierres?cicloLectivoId=${String(cicloLectivoId)}`,
+      );
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as CierresPreceptoria;
     },
     retry: false,
   });

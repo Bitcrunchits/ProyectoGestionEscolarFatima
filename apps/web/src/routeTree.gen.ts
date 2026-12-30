@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AsignacionesRouteImport } from './routes/asignaciones'
 import { Route as CambiarContrasenaRouteImport } from './routes/cambiar-contrasena'
+import { Route as CierresPreceptoriaRouteImport } from './routes/cierres-preceptoria'
 import { Route as ConfiguracionRouteImport } from './routes/configuracion'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MateriasRouteImport } from './routes/materias'
@@ -33,6 +34,11 @@ const AsignacionesRoute = AsignacionesRouteImport.update({
 const CambiarContrasenaRoute = CambiarContrasenaRouteImport.update({
   id: '/cambiar-contrasena',
   path: '/cambiar-contrasena',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CierresPreceptoriaRoute = CierresPreceptoriaRouteImport.update({
+  id: '/cierres-preceptoria',
+  path: '/cierres-preceptoria',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConfiguracionRoute = ConfiguracionRouteImport.update({
@@ -76,6 +82,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/asignaciones': typeof AsignacionesRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
+  '/cierres-preceptoria': typeof CierresPreceptoriaRoute
   '/configuracion': typeof ConfiguracionRoute
   '/login': typeof LoginRoute
   '/materias': typeof MateriasRoute
@@ -88,6 +95,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/asignaciones': typeof AsignacionesRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
+  '/cierres-preceptoria': typeof CierresPreceptoriaRoute
   '/configuracion': typeof ConfiguracionRoute
   '/login': typeof LoginRoute
   '/materias': typeof MateriasRoute
@@ -101,6 +109,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/asignaciones': typeof AsignacionesRoute
   '/cambiar-contrasena': typeof CambiarContrasenaRoute
+  '/cierres-preceptoria': typeof CierresPreceptoriaRoute
   '/configuracion': typeof ConfiguracionRoute
   '/login': typeof LoginRoute
   '/materias': typeof MateriasRoute
@@ -115,6 +124,7 @@ export interface FileRouteTypes {
     | '/'
     | '/asignaciones'
     | '/cambiar-contrasena'
+    | '/cierres-preceptoria'
     | '/configuracion'
     | '/login'
     | '/materias'
@@ -127,6 +137,7 @@ export interface FileRouteTypes {
     | '/'
     | '/asignaciones'
     | '/cambiar-contrasena'
+    | '/cierres-preceptoria'
     | '/configuracion'
     | '/login'
     | '/materias'
@@ -139,6 +150,7 @@ export interface FileRouteTypes {
     | '/'
     | '/asignaciones'
     | '/cambiar-contrasena'
+    | '/cierres-preceptoria'
     | '/configuracion'
     | '/login'
     | '/materias'
@@ -152,6 +164,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AsignacionesRoute: typeof AsignacionesRoute
   CambiarContrasenaRoute: typeof CambiarContrasenaRoute
+  CierresPreceptoriaRoute: typeof CierresPreceptoriaRoute
   ConfiguracionRoute: typeof ConfiguracionRoute
   LoginRoute: typeof LoginRoute
   MateriasRoute: typeof MateriasRoute
@@ -182,6 +195,13 @@ declare module '@tanstack/react-router' {
       path: '/cambiar-contrasena'
       fullPath: '/cambiar-contrasena'
       preLoaderRoute: typeof CambiarContrasenaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cierres-preceptoria': {
+      id: '/cierres-preceptoria'
+      path: '/cierres-preceptoria'
+      fullPath: '/cierres-preceptoria'
+      preLoaderRoute: typeof CierresPreceptoriaRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/configuracion': {
@@ -240,6 +260,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AsignacionesRoute: AsignacionesRoute,
   CambiarContrasenaRoute: CambiarContrasenaRoute,
+  CierresPreceptoriaRoute: CierresPreceptoriaRoute,
   ConfiguracionRoute: ConfiguracionRoute,
   LoginRoute: LoginRoute,
   MateriasRoute: MateriasRoute,

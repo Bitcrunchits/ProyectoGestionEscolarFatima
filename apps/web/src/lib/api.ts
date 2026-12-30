@@ -520,3 +520,117 @@ export interface ValorNotaItem {
 
 /** Valor aceptado por el guardado de celda: un código del catálogo. */
 export type ValorNota = string;
+
+/* ── Tipos de cierres (T4, S5 de flujo-docente-r211) ──────────────────── */
+
+/**
+ * S5: instancia de corte del ciclo lectivo (corte_informe). tipo:
+ * 'conceptual' (informe cualitativo), 'cuatrimestral' (cierre con nota) o
+ * 'final' (período complementario, la 5.ª instancia que crea Preceptoría).
+ */
+export interface CorteItem {
+  id: number;
+  cicloLectivoId: number;
+  numero: number;
+  tipo: 'conceptual' | 'cuatrimestral' | 'final';
+}
+
+/** Etiqueta visible del tipo de corte (S5, tabla 1 del documento). */
+export function etiquetaCorte(corte: { numero: number; tipo: CorteItem['tipo'] }): string {
+  switch (corte.tipo) {
+    case 'conceptual':
+      return `${corte.numero}.er/2.º informe cualitativo (n.º ${String(corte.numero)})`;
+    case 'cuatrimestral':
+      return `Cierre ${corte.numero === 2 ? 'del 1.er' : 'del 2.º'} cuatrimestre (n.º ${String(corte.numero)})`;
+    default:
+      return `Período complementario (n.º ${String(corte.numero)})`;
+  }
+}
+
+/** Exigido de un corte (S3/L2): comision_saber de la comisión. */
+export interface ExigidoItem {
+  comisionSaberId: number;
+  identificadorEstable: string;
+  texto: string;
+  prioritario: boolean;
+}
+
+/** Corte de la comisión con sus exigidos resueltos (GET /comisiones/:id/cortes). */
+export interface CorteComisionItem extends CorteItem {
+  exigidos: ExigidoItem[];
+  comunes: number;
+  prioritarios: number;
+}
+
+export interface CortesComision {
+  comisionId: number;
+  cicloLectivoId: number;
+  cortes: CorteComisionItem[];
+}
+
+/** Exigido de una fila del borrador con su estado vigente (S5). */
+export interface ExigidoFila extends ExigidoItem {
+  /** null = sin registro (se muestra como Sin evaluar). */
+  estado: EstadoSeguimiento | null;
+  seguimientoId: number | null;
+}
+
+/** Fila del borrador del corte: una por matrícula vigente (S5, doc §2). */
+export interface FilaBorrador {
+  informeId: number;
+  matriculaId: number;
+  alumno: { id: number; nombre: string; apellido: string };
+  valoracion: string | null;
+  comentarios: string | null;
+  /** 'borrador' | 'por_revisar' | 'confirmado'. */
+  estado: string;
+  porRevisar: boolean;
+  fechaCierre: string | null;
+  docenteId: number;
+  exigidos: ExigidoFila[];
+}
+
+export interface BorradorCorte {
+  comisionId: number;
+  corteId: number;
+  corte: { numero: number; tipo: CorteItem['tipo'] };
+  filas: FilaBorrador[];
+}
+
+/** Informe de trayectoria (PATCH /informes/:id). */
+export interface InformeItem {
+  id: number;
+  matriculaId: number;
+  comisionId: number;
+  corteId: number;
+  tipo: CorteItem['tipo'];
+  estado: string;
+  valoracion: string | null;
+  comentarios: string | null;
+  docenteId: number;
+  fechaCierre: string | null;
+  publicado: boolean;
+}
+
+/** Cierre confirmado del registro de Preceptoría (GET /preceptoria/cierres). */
+export interface CierreGrupoItem {
+  comisionId: number;
+  comision: { id: number; materia: string; division: string };
+  corteId: number;
+  corte: { numero: number; tipo: CorteItem['tipo'] };
+  filas: Array<{
+    informeId: number;
+    matriculaId: number;
+    alumno: { nombre: string; apellido: string };
+    valoracion: string | null;
+    comentarios: string | null;
+    fechaCierre: string | null;
+    docenteId: number;
+  }>;
+  total: number;
+}
+
+export interface CierresPreceptoria {
+  cicloLectivoId: number | null;
+  cierres: CierreGrupoItem[];
+}
