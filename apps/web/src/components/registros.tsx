@@ -9,18 +9,28 @@ import {
   type CeldaGuardada,
   type ColumnaItem,
   type EstadoSeguimiento,
-  type ValorNota,
 } from '../lib/api';
-import { useCatalogoSaberesComision, useColumnasComision, useMatrizRegistros, useProgramaComision } from '../lib/consultas';
+import {
+  useCatalogoSaberesComision,
+  useColumnasComision,
+  useMatrizRegistros,
+  useProgramaComision,
+  useValoresNota,
+} from '../lib/consultas';
 
 /**
- * Registros (T2, S4; DER §4): la tercera pantalla del docente — la
- * planilla de evaluación. Columnas con encabezado + fecha + bloque (CB1) y
- * tags de saberes; celdas con nota (1-10 / ENC / Ausente) y chips
- * rojo/verde por saber taggeado que el docente marca A MANO (L2: la nota
- * nunca toca los saberes). Guardado por fila: un POST por celda cambiada;
- * al guardar se invalida la trayectoria para que el formulario final
- * refleje las marcas en vivo (S5). Estilos inline, sin restyle.
+ * Registros v2 (T3, S4 de flujo-docente-r211; DER §4): la planilla de
+ * evaluación. Columnas con encabezado + fecha + HORA opcional + bloque
+ * (CB1) + tags de saberes del catálogo (agrupados por tema, texto visible);
+ * celdas con el catálogo valor_nota (NE, B, MB, OP, AUS, 7-10, AP, EXE,
+ * LIB…) y chips por saber que el docente marca A MANO (L2: la nota nunca
+ * toca los saberes). «Acreditar tema completo» aplica el estado a todos
+ * los saberes taggeados de un tema (acreditarTema del POST); la
+ * «Acreditación parcial» son los chips. El filtro «Solo saberes
+ * adeudados» refetea la matriz con ?soloPendientes=true — el filtrado
+ * automático por alumno de los recuperatorios («1.4»). Guardado por fila:
+ * un POST por celda cambiada; al guardar se invalida la trayectoria para
+ * que el formulario final refleje las marcas en vivo (S5).
  */
 
 /** Ciclo manual del chip: · → verde → rojo → · (decisión del usuario). */
@@ -50,18 +60,60 @@ function chipSaber(estado: EstadoSeguimiento): { texto: string; estilo: Record<s
   }
 }
 
+/** '09:30:00' → '09:30' (la API devuelve time de Postgres con segundos). */
+function horaCorta(hora: string | null): string {
+  return hora === null ? '' : hora.slice(0, 5);
+}
+
+/**
+ * Opción de saber del formulario de columna (S4): etiqueta visible
+ * «tema — texto (S000x)»; los saberes sin tema van como «sin tema — …».
+ */
+interface OpcionSaber {
+  comisionSaberId: number;
+  identificadorEstable: string;
+  texto: string;
+  tema: string;
+}
+
 /** Saberes del catálogo aplanados para los checkboxes del formulario. */
-function aplanarSaberes(catalogo: CatalogoSaberesComision) {
-  return catalogo.bloques.flatMap((b) =>
+function aplanarSaberes(catalogo: CatalogoSaberesComision): OpcionSaber[] {
+  const porTema = catalogo.bloques.flatMap((b) =>
     b.unidades.flatMap((u) =>
-      u.saberes.map((s) => ({
-        comisionSaberId: s.comisionSaberId,
-        identificadorEstable: s.identificadorEstable,
-        texto: s.texto,
-        unidad: u.nombre,
-      })),
+      u.temas.flatMap((t) =>
+        t.saberes.map((s) => ({
+          comisionSaberId: s.comisionSaberId,
+          identificadorEstable: s.identificadorEstable,
+          texto: s.texto,
+          tema: t.nombre,
+        })),
+      ),
     ),
   );
+  const sinTema = catalogo.sinTema.map((s) => ({
+    comisionSaberId: s.comisionSaberId,
+    identificadorEstable: s.identificadorEstable,
+    texto: s.texto,
+    tema: 'sin tema',
+  }));
+  return [...porTema, ...sinTema];
+}
+
+/** Tema → comisionSaberIds del catálogo (para acreditar tema completo). */
+function sabersPorTema(catalogo: CatalogoSaberesComision): Map<number, Set<number>> {
+  const mapa = new Map<number, Set<number>>();
+  for (const b of catalogo.bloques) {
+    for (const u of b.unidades) {
+      for (const t of u.temas) {
+        const ids = mapa.get(t.id) ?? new Set<number>();
+        for (const s of t.saberes) {
+          ids.add(s.comisionSaberId);
+        }
+        mapa.set(t.id, ids);
+      }
+    }
+  }
+  return mapa;
 }
 
 /** Borrador de una celda con cambios sin guardar. */
@@ -69,11 +121,14 @@ interface CeldaDraft {
   valor: string;
   /** Marcas cicladas por el docente (solo las cambiadas). */
   marks: Record<number, EstadoSeguimiento>;
+  /** Tema a acreditar completo (S4): un tema por celda-guardado. */
+  acreditarTema: number | null;
 }
 
 interface FormularioColumna {
   encabezado: string;
   fecha: string;
+  hora: string;
   bloqueId: string;
   saberIds: number[];
 }
@@ -87,8 +142,13 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
 
   const programa = useProgramaComision(comisionId);
   const saberesCatalogo = useCatalogoSaberesComision(comisionId);
+  const valoresNota = useValoresNota();
   const columnas = useColumnasComision(comisionId);
-  const matriz = useMatrizRegistros(comisionId);
+
+  /* S4: filtro «Solo saberes adeudados» — refetea la matriz con
+     ?soloPendientes=true (recuperatorios, «1.4»). */
+  const [soloPendientes, setSoloPendientes] = useState(false);
+  const matriz = useMatrizRegistros(comisionId, soloPendientes);
 
   const sinSesion =
     columnas.data === null ||
@@ -97,14 +157,21 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
     saberesCatalogo.data === null;
 
   const bloques = programa.data?.bloques ?? [];
-  const saberesPlanos = saberesCatalogo.data !== undefined && saberesCatalogo.data !== null
-    ? aplanarSaberes(saberesCatalogo.data)
-    : [];
+  const saberesPlanos =
+    saberesCatalogo.data !== undefined && saberesCatalogo.data !== null
+      ? aplanarSaberes(saberesCatalogo.data)
+      : [];
+  const sabersPorTemaCatalogo =
+    saberesCatalogo.data !== undefined && saberesCatalogo.data !== null
+      ? sabersPorTema(saberesCatalogo.data)
+      : new Map<number, Set<number>>();
+  const valoresActivos = (valoresNota.data ?? []).filter((v) => v.activo);
 
-  /* ── Crear columna (S1) ── */
+  /* ── Crear columna (S1 + S4: fecha + hora) ── */
   const [alta, setAlta] = useState<FormularioColumna>({
     encabezado: '',
     fecha: hoyISO(),
+    hora: '',
     bloqueId: '',
     saberIds: [],
   });
@@ -115,6 +182,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
     mutationFn: async (dto: {
       encabezado: string;
       fecha: string;
+      hora?: string;
       programaBloqueId: number;
       saberIds?: number[];
     }) => {
@@ -131,7 +199,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
     onSuccess: (columna) => {
       setAltaOk(`Columna ${columna.identificadorEstable} creada.`);
       setAltaError(null);
-      setAlta({ encabezado: '', fecha: hoyISO(), bloqueId: '', saberIds: [] });
+      setAlta({ encabezado: '', fecha: hoyISO(), hora: '', bloqueId: '', saberIds: [] });
       void queryClient.invalidateQueries({ queryKey: ['comisiones', id, 'columnas'] });
       void queryClient.invalidateQueries({ queryKey: ['comisiones', id, 'registros'] });
     },
@@ -158,12 +226,13 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
     crearMutation.mutate({
       encabezado: encabezadoTrim,
       fecha: alta.fecha,
+      ...(alta.hora !== '' ? { hora: alta.hora } : {}),
       programaBloqueId: Number(alta.bloqueId),
       ...(alta.saberIds.length > 0 ? { saberIds: alta.saberIds } : {}),
     });
   }
 
-  /* ── Editar / borrar columna (S1) ── */
+  /* ── Editar / borrar columna (S1 + S4: hora editable) ── */
   const [editandoId, setEditandoId] = useState<number | null>(null);
   const [edicion, setEdicion] = useState<FormularioColumna | null>(null);
   const [edicionError, setEdicionError] = useState<string | null>(null);
@@ -176,6 +245,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
       dto: {
         encabezado?: string;
         fecha?: string;
+        hora?: string | null;
         programaBloqueId?: number;
         saberIds?: number[];
       };
@@ -232,6 +302,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
     setEdicion({
       encabezado: columna.encabezado,
       fecha: columna.fecha,
+      hora: horaCorta(columna.hora),
       bloqueId: String(columna.programaBloqueId),
       saberIds: columna.saberes.map((s) => s.comisionSaberId),
     });
@@ -257,6 +328,8 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
       dto: {
         encabezado: edicion.encabezado.trim(),
         fecha: edicion.fecha,
+        // hora: '' limpia la hora de la columna (S4: se reedita).
+        hora: edicion.hora === '' ? null : edicion.hora,
         programaBloqueId: Number(edicion.bloqueId),
         // saberIds presente reemplaza los tags por completo (espejo backend).
         saberIds: edicion.saberIds,
@@ -264,7 +337,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
     });
   }
 
-  /* ── La matriz (S2) y su guardado por fila (S3) ── */
+  /* ── La matriz (S2/S4) y su guardado por fila (S3) ── */
   const [drafts, setDrafts] = useState<Record<string, CeldaDraft>>({});
   const [guardarError, setGuardarError] = useState<string | null>(null);
   const [guardarOk, setGuardarOk] = useState<string | null>(null);
@@ -309,6 +382,10 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
       const { [clave]: _descartada, ...resto } = drafts;
       return resto;
     }
+    if (draft.acreditarTema !== null) {
+      // Siempre es un cambio: el POST re-acredita el tema (S4).
+      return { ...drafts, [clave]: draft };
+    }
     const celda = celdaOriginal(matriculaId, columna);
     const valorOriginal = celda?.valor ?? '';
     const marksOriginales: Record<number, EstadoSeguimiento> = {};
@@ -318,7 +395,9 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
     const sinCambios =
       draft.valor === valorOriginal &&
       columna.saberes.every(
-        (t) => (draft.marks[t.comisionSaberId] ?? 'sin_evaluar') === (marksOriginales[t.comisionSaberId] ?? 'sin_evaluar'),
+        (t) =>
+          (draft.marks[t.comisionSaberId] ?? 'sin_evaluar') ===
+          (marksOriginales[t.comisionSaberId] ?? 'sin_evaluar'),
       );
     if (sinCambios) {
       const { [clave]: _descartada, ...resto } = drafts;
@@ -335,6 +414,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
       normalizarDraft(matriculaId, columna, {
         valor,
         marks: previo?.marks ?? {},
+        acreditarTema: previo?.acreditarTema ?? null,
       }),
     );
   }
@@ -349,30 +429,55 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
     const previo = drafts[clave];
     const marks = { ...(previo?.marks ?? {}) };
     marks[comisionSaberId] = CICLO[estadoActual(matriculaId, columna, comisionSaberId)];
-    setDrafts(normalizarDraft(matriculaId, columna, { valor: previo?.valor ?? valorActual(matriculaId, columna), marks }));
+    // Marca manual sobre un saber del tema a acreditar → la parcial gana:
+    // se retira la acreditación completa (los demás marks quedan manuales).
+    let acreditarTema = previo?.acreditarTema ?? null;
+    if (acreditarTema !== null) {
+      const sabersDelTema = sabersPorTemaCatalogo.get(acreditarTema);
+      if (sabersDelTema?.has(comisionSaberId) === true) {
+        acreditarTema = null;
+      }
+    }
+    setDrafts(
+      normalizarDraft(matriculaId, columna, {
+        valor: previo?.valor ?? valorActual(matriculaId, columna),
+        marks,
+        acreditarTema,
+      }),
+    );
   }
 
-  /** Parsea el texto de la celda al valor del backend (S2/L2). */
-  function parsearValor(texto: string): ValorNota | null {
-    const trim = texto.trim();
-    if (trim === '') {
-      return null;
+  /**
+   * S4 («Acreditar tema completo»): marca todos los saberes taggeados del
+   * tema como apropiados en el borrador y registra el tema para el
+   * acreditarTema del POST (la «Acreditación parcial» son los chips).
+   */
+  function onAcreditarTema(matriculaId: number, columna: ColumnaItem, temaId: number) {
+    setGuardarOk(null);
+    const clave = celdaKey(matriculaId, columna.id);
+    const previo = drafts[clave];
+    const marks = { ...(previo?.marks ?? {}) };
+    const sabersDelTema = sabersPorTemaCatalogo.get(temaId) ?? new Set<number>();
+    for (const tag of columna.saberes) {
+      if (sabersDelTema.has(tag.comisionSaberId)) {
+        marks[tag.comisionSaberId] = 'apropiado';
+      }
     }
-    if (trim === 'ENC' || trim === 'Ausente') {
-      return trim;
-    }
-    const numero = Number(trim);
-    if (Number.isInteger(numero) && numero >= 1 && numero <= 10) {
-      return numero;
-    }
-    return null;
+    setDrafts(
+      normalizarDraft(matriculaId, columna, {
+        valor: previo?.valor ?? valorActual(matriculaId, columna),
+        marks,
+        acreditarTema: temaId,
+      }),
+    );
   }
 
   const guardarCelda = async (
     matriculaId: number,
     columnaId: number,
-    valor: ValorNota,
+    valor: string,
     saberes?: Array<{ comisionSaberId: number; estado: EstadoSeguimiento }>,
+    acreditarTema?: { temaId: number; estado: 'apropiado' },
   ): Promise<CeldaGuardada> => {
     const res = await apiFetch(`/comisiones/${id}/registros`, {
       method: 'POST',
@@ -381,10 +486,12 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
         matriculaId,
         valor,
         ...(saberes !== undefined && saberes.length > 0 ? { saberes } : {}),
+        ...(acreditarTema !== undefined ? { acreditarTema } : {}),
       }),
     });
     if (!res.ok) {
-      // 403 / 422 (matrícula, columna o saberes sin tag) / 400 (valor).
+      // 403 / 422 (matrícula, columna, saberes sin tag o tema no derivado) /
+      // 400 (valor fuera del catálogo).
       throw new Error(await leerDetalleProblema(res));
     }
     return (await res.json()) as CeldaGuardada;
@@ -407,17 +514,34 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
         if (draft === undefined) {
           continue;
         }
-        const valor = parsearValor(draft.valor);
-        if (valor === null) {
+        const valor = draft.valor.trim();
+        if (valor === '') {
           throw new Error(
-            `Celda de ${columna.encabezado}: la nota es obligatoria (1-10, ENC o Ausente).`,
+            `Celda de ${columna.encabezado}: elegí un valor del catálogo para guardar (o dejá la celda sin cambios).`,
           );
         }
-        const marks = Object.entries(draft.marks).map(([comisionSaberId, estado]) => ({
-          comisionSaberId: Number(comisionSaberId),
-          estado,
-        }));
-        await guardarCelda(matriculaId, celda.columnaId, valor, marks);
+        // Las marcas de los saberes del tema a acreditar van por
+        // acreditarTema (una transición cada una, S4); el resto son las
+        // marcas manuales de la acreditación parcial.
+        const sabersDelTema =
+          draft.acreditarTema !== null
+            ? (sabersPorTemaCatalogo.get(draft.acreditarTema) ?? new Set<number>())
+            : new Set<number>();
+        const marks = Object.entries(draft.marks)
+          .filter(([comisionSaberId]) => !sabersDelTema.has(Number(comisionSaberId)))
+          .map(([comisionSaberId, estado]) => ({
+            comisionSaberId: Number(comisionSaberId),
+            estado,
+          }));
+        await guardarCelda(
+          matriculaId,
+          celda.columnaId,
+          valor,
+          marks,
+          draft.acreditarTema !== null
+            ? { temaId: draft.acreditarTema, estado: 'apropiado' }
+            : undefined,
+        );
       }
       // S5: la trayectoria refleja las marcas en vivo.
       void queryClient.invalidateQueries({ queryKey: ['comisiones', id, 'trayectoria'] });
@@ -445,10 +569,11 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
       <h3>Registros</h3>
       <p style={{ color: '#555' }}>
         La planilla de evaluación: filas (matrículas vigentes) × columnas
-        (evaluaciones). Cada columna se etiqueta al bloque del cuatrimestre y
-        a los saberes que evalúa; la nota no toca los saberes — los chips
-        verde/rojo se marcan a mano (verde = acreditado, rojo = adeudado) y
-        alimentan el formulario de trayectorias.
+        (evaluaciones, prácticos, orales o recuperatorios). Cada columna se
+        etiqueta al bloque del cuatrimestre y a los saberes que evalúa; el
+        valor de la celda sale del catálogo institucional y nunca toca los
+        saberes — los chips verde/rojo se marcan a mano (verde = acreditado,
+        rojo = adeudado) y alimentan el formulario de trayectorias.
       </p>
 
       {sinSesion ? (
@@ -457,7 +582,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
         </p>
       ) : (
         <>
-          {/* ── Alta de columna (S1, CB1) ── */}
+          {/* ── Alta de columna (S1, CB1 + S4: fecha + hora) ── */}
           {programa.isPending || saberesCatalogo.isPending ? (
             <p>Cargando catálogos…</p>
           ) : programa.data?.programa === null ? (
@@ -485,13 +610,23 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                 </p>
                 <p>
                   <label>
-                    Fecha *
+                    Fecha * (podés crear la columna solo con la fecha y
+                    reeditarla después)
                     <br />
                     <input
                       type="date"
                       value={alta.fecha}
                       onChange={(e) => setAlta({ ...alta, fecha: e.target.value })}
                       required
+                    />
+                  </label>{' '}
+                  <label>
+                    Hora del examen (opcional)
+                    <br />
+                    <input
+                      type="time"
+                      value={alta.hora}
+                      onChange={(e) => setAlta({ ...alta, hora: e.target.value })}
                     />
                   </label>
                 </p>
@@ -514,9 +649,12 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                 </p>
                 {saberesPlanos.length > 0 && (
                   <fieldset style={{ border: '1px solid #ccc', padding: '0.5rem 1rem' }}>
-                    <legend>Saberes que evalúa esta columna (tags opcionales)</legend>
+                    <legend>
+                      Saberes que evalúa esta columna (tags opcionales, texto
+                      visible por tema)
+                    </legend>
                     {saberesPlanos.map((s) => (
-                      <label key={s.comisionSaberId} style={{ display: 'block' }}>
+                      <label key={`${String(s.comisionSaberId)}-${s.tema}`} style={{ display: 'block' }}>
                         <input
                           type="checkbox"
                           checked={alta.saberIds.includes(s.comisionSaberId)}
@@ -529,7 +667,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                             })
                           }
                         />{' '}
-                        <strong>{s.identificadorEstable}</strong> — {s.texto} ({s.unidad})
+                        {s.tema} — {s.texto} ({s.identificadorEstable})
                       </label>
                     ))}
                   </fieldset>
@@ -565,6 +703,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                     <li key={c.id} style={{ marginBottom: '0.4rem' }}>
                       <strong>{c.identificadorEstable}</strong> — {c.encabezado} ·{' '}
                       {c.fecha}
+                      {horaCorta(c.hora) !== '' && ` ${horaCorta(c.hora)} hs`}
                       {c.bloque !== null && (
                         <span
                           style={{
@@ -577,6 +716,8 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                           {c.bloque.codigo}{' '}
                         </span>
                       )}
+                      {c.temas.length > 0 &&
+                        ` · temas: ${c.temas.map((t) => t.nombre).join(', ')}`}
                       {c.saberes.length > 0 &&
                         ` · saberes: ${c.saberes.map((s) => s.identificadorEstable).join(', ')}`}{' '}
                       <button type="button" onClick={() => onAbrirEdicion(c)}>
@@ -619,6 +760,17 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                                     setEdicion({ ...edicion, fecha: e.target.value })
                                   }
                                 />
+                              </label>{' '}
+                              <label>
+                                Hora (vacía = sin hora)
+                                <br />
+                                <input
+                                  type="time"
+                                  value={edicion.hora}
+                                  onChange={(e) =>
+                                    setEdicion({ ...edicion, hora: e.target.value })
+                                  }
+                                />
                               </label>
                             </p>
                             <p>
@@ -644,7 +796,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                               <fieldset style={{ border: '1px solid #ccc', padding: '0.5rem 1rem' }}>
                                 <legend>Saberes que evalúa</legend>
                                 {saberesPlanos.map((s) => (
-                                  <label key={s.comisionSaberId} style={{ display: 'block' }}>
+                                  <label key={`${String(s.comisionSaberId)}-${s.tema}`} style={{ display: 'block' }}>
                                     <input
                                       type="checkbox"
                                       checked={edicion.saberIds.includes(s.comisionSaberId)}
@@ -659,7 +811,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                                         })
                                       }
                                     />{' '}
-                                    <strong>{s.identificadorEstable}</strong> — {s.texto}
+                                    {s.tema} — {s.texto} ({s.identificadorEstable})
                                   </label>
                                 ))}
                               </fieldset>
@@ -698,7 +850,7 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
             </div>
           )}
 
-          {/* ── La matriz (S2/S3) ── */}
+          {/* ── La matriz (S2/S3/S4) ── */}
           {matriz.isPending ? (
             <p>Cargando la planilla…</p>
           ) : matriz.isError ? (
@@ -711,6 +863,20 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
             </p>
           ) : datos !== null && (
             <div style={{ overflowX: 'auto', marginTop: '1rem' }}>
+              {/* S4: filtro de recuperatorios — el sistema filtra por alumno
+                  los saberes que ya acreditó («1.4»). */}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={soloPendientes}
+                  onChange={(e) => setSoloPendientes(e.target.checked)}
+                />{' '}
+                Solo saberes adeudados
+              </label>{' '}
+              <span style={{ color: '#777' }}>
+                (recuperatorios: cada alumno muestra únicamente lo que aún
+                debe acreditar)
+              </span>
               <table style={{ borderCollapse: 'collapse' }}>
                 <thead>
                   <tr>
@@ -735,7 +901,10 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                       >
                         {c.encabezado}
                         <br />
-                        <span style={{ color: '#555' }}>{c.fecha}</span>
+                        <span style={{ color: '#555' }}>
+                          {c.fecha}
+                          {horaCorta(c.hora) !== '' && ` ${horaCorta(c.hora)} hs`}
+                        </span>
                         {c.bloque !== null && (
                           <span
                             style={{
@@ -746,6 +915,12 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                           >
                             {' '}
                             {c.bloque.codigo}{' '}
+                          </span>
+                        )}
+                        {c.temas.length > 0 && (
+                          <span style={{ color: '#555' }}>
+                            <br />
+                            {c.temas.map((t) => t.nombre).join(' · ')}
                           </span>
                         )}
                       </th>
@@ -763,23 +938,30 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                           {fila.alumno.apellido}, {fila.alumno.nombre}
                         </td>
                         {datos.columnas.map((columna) => {
+                          const celda = fila.celdas.find((c) => c.columnaId === columna.id);
+                          const temasTaggeados = columna.temas;
                           return (
                             <td
                               key={columna.id}
                               style={{ border: '1px solid #999', padding: '0.35rem 0.5rem' }}
                             >
-                              <input
-                                type="text"
-                                size={4}
-                                maxLength={7}
+                              {/* S4: el valor de la celda sale del catálogo
+                                  valor_nota (código + nombre). */}
+                              <select
                                 value={valorActual(fila.matriculaId, columna)}
-                                placeholder="1-10 / ENC"
                                 onChange={(e) =>
                                   onCambiarValor(fila.matriculaId, columna, e.target.value)
                                 }
-                              />
+                              >
+                                <option value="">— sin registrar</option>
+                                {valoresActivos.map((v) => (
+                                  <option key={v.id} value={v.codigo}>
+                                    {v.codigo} — {v.nombre}
+                                  </option>
+                                ))}
+                              </select>
                               <div>
-                                {columna.saberes.map((s) => {
+                                {(celda?.saberes ?? []).map((s) => {
                                   const estado = estadoActual(
                                     fila.matriculaId,
                                     columna,
@@ -809,6 +991,29 @@ export function SeccionRegistros({ comisionId }: { comisionId: number }) {
                                   );
                                 })}
                               </div>
+                              {/* S4: «Acreditar tema completo» — aplica
+                                  apropiado a todos los saberes taggeados
+                                  del tema; «Parcial» = los chips de arriba. */}
+                              {temasTaggeados.length > 0 && (
+                                <div style={{ marginTop: '0.25rem' }}>
+                                  <select
+                                    value=""
+                                    title="Acreditar tema completo: marca todos sus saberes taggeados como apropiados"
+                                    onChange={(e) => {
+                                      if (e.target.value !== '') {
+                                        onAcreditarTema(fila.matriculaId, columna, Number(e.target.value));
+                                      }
+                                    }}
+                                  >
+                                    <option value="">✚ Acreditar tema completo…</option>
+                                    {temasTaggeados.map((t) => (
+                                      <option key={t.id} value={String(t.id)}>
+                                        {t.nombre} (parcial: usá los chips)
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
                             </td>
                           );
                         })}

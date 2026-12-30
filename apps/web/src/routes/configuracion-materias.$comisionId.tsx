@@ -40,14 +40,22 @@ function ConfiguracionMaterias() {
   const programa = useProgramaComision(comisionId);
   const programaId = programa.data?.programa?.id ?? null;
 
-  // S1 (T4): saberes del programa anual (lista plana con unidad) para la
-  // gestión bajo cada unidad de Configuración de materias.
+  // S1 (T4) + S1 (R2.1.1): saberes del PROGRAMA anual con sus vínculos
+  // tema_saber (temas[]), para la gestión bajo cada TEMA de Configuración
+  // de materias; los saberes sin vínculo van en la lista plana sinTema.
   const saberes = useSaberesPrograma(programaId);
-  const saberesPorUnidad = new Map<number, SaberItem[]>();
+  const saberesPorTema = new Map<number, SaberItem[]>();
+  const saberesSinTema: SaberItem[] = [];
   for (const s of saberes.data ?? []) {
-    const lista = saberesPorUnidad.get(s.unidad.id) ?? [];
-    lista.push(s);
-    saberesPorUnidad.set(s.unidad.id, lista);
+    if (s.temas.length === 0) {
+      saberesSinTema.push(s);
+      continue;
+    }
+    for (const t of s.temas) {
+      const lista = saberesPorTema.get(t.id) ?? [];
+      lista.push(s);
+      saberesPorTema.set(t.id, lista);
+    }
   }
 
   const [accionError, setAccionError] = useState<string | null>(null);
@@ -283,22 +291,30 @@ function ConfiguracionMaterias() {
     onError: alFallar,
   });
 
-  // ── Saberes de la unidad (S1/S7, T4) ──
-  // Crear saber (POST /unidades/:id/saberes): texto + nodal opcional; el
+  // Crear saber (POST /programas/:id/saberes, S1 de R2.1.1): texto +
+  // prioritario opcional + vínculo multi-tema (temaIds de la unidad donde
+  // se carga; sin temas marcados queda como saber sin tema). El
   // identificador estable lo genera la API y nunca cambia.
   const [saberTexto, setSaberTexto] = useState<Record<number, string>>({});
   const [saberNodal, setSaberNodal] = useState<Record<number, boolean>>({});
+  const [saberTemas, setSaberTemas] = useState<Record<number, number[]>>({});
   const crearSaber = useMutation({
-    mutationFn: async (dto: { unidadId: number; texto: string; nodalMinimo: boolean }) => {
-      const res = await apiFetch(`/unidades/${String(dto.unidadId)}/saberes`, {
+    mutationFn: async (dto: {
+      programaId: number;
+      texto: string;
+      nodalMinimo: boolean;
+      temaIds: number[];
+    }) => {
+      const res = await apiFetch(`/programas/${String(dto.programaId)}/saberes`, {
         method: 'POST',
         body: JSON.stringify({
           texto: dto.texto,
           ...(dto.nodalMinimo ? { nodalMinimo: true } : {}),
+          ...(dto.temaIds.length > 0 ? { temaIds: dto.temaIds } : {}),
         }),
       });
       if (!res.ok) {
-        // 403 dueño / 400 DTO — detalle verbatim.
+        // 403 dueño / 400 DTO / 422 temas de otro programa — detalle verbatim.
         throw new Error(await leerDetalleProblema(res));
       }
       return (await res.json()) as SaberItem;
@@ -412,7 +428,7 @@ function ConfiguracionMaterias() {
     setTemaNombre((prev) => ({ ...prev, [unidadId]: '' }));
   }
 
-  function onCrearSaber(unidadId: number) {
+  function onCrearSaber(unidadId: number, programaId: number) {
     setAccionError(null);
     setAccionOk(null);
     const texto = (saberTexto[unidadId] ?? '').trim();
@@ -421,12 +437,95 @@ function ConfiguracionMaterias() {
       return;
     }
     crearSaber.mutate({
-      unidadId,
+      programaId,
       texto,
       nodalMinimo: saberNodal[unidadId] ?? false,
+      temaIds: saberTemas[unidadId] ?? [],
     });
     setSaberTexto((prev) => ({ ...prev, [unidadId]: '' }));
     setSaberNodal((prev) => ({ ...prev, [unidadId]: false }));
+    setSaberTemas((prev) => ({ ...prev, [unidadId]: [] }));
+  }
+
+  /**
+   * S1/S7 + S3: fila de un saber del programa — edición (texto + prioritario)
+   * y borrado. El identificador estable se muestra solo lectura (inv. 10);
+   * el distintivo visible es «⭐ Saber prioritario» (antes nodal mínimo).
+   */
+  function saberItem(s: SaberItem) {
+    return editandoSaber === s.id ? (
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          setAccionError(null);
+          setAccionOk(null);
+          const texto = editTexto.trim();
+          if (texto === '') {
+            setAccionError('El texto del saber es obligatorio.');
+            return;
+          }
+          editarSaber.mutate({
+            saberId: s.id,
+            texto,
+            nodalMinimo: editNodal,
+          });
+        }}
+      >
+        <strong>{s.identificadorEstable}</strong> (identificador estable, no
+        editable){' '}
+        <input
+          type="text"
+          value={editTexto}
+          onChange={(e) => setEditTexto(e.target.value)}
+          size={32}
+          maxLength={2000}
+          required
+        />{' '}
+        <label>
+          <input
+            type="checkbox"
+            checked={editNodal}
+            onChange={(e) => setEditNodal(e.target.checked)}
+          />{' '}
+          ⭐ saber prioritario
+        </label>{' '}
+        <button type="submit" disabled={editarSaber.isPending}>
+          Guardar
+        </button>{' '}
+        <button type="button" onClick={() => setEditandoSaber(null)}>
+          Cancelar
+        </button>
+      </form>
+    ) : (
+      <>
+        <strong>{s.identificadorEstable}</strong> — {s.texto}{' '}
+        {s.prioritario && <em>⭐ Saber prioritario</em>}{' '}
+        <span style={{ color: '#777' }}>(rev. {String(s.revisionActual)})</span>{' '}
+        <button
+          type="button"
+          onClick={() => {
+            setAccionError(null);
+            setAccionOk(null);
+            setEditandoSaber(s.id);
+            setEditTexto(s.texto);
+            setEditNodal(s.nodalMinimo);
+          }}
+        >
+          Editar
+        </button>{' '}
+        <button
+          type="button"
+          disabled={eliminarSaber.isPending}
+          onClick={() => {
+            setAccionError(null);
+            setAccionOk(null);
+            eliminarSaber.mutate(s.id);
+          }}
+        >
+          Eliminar
+        </button>
+      </>
+    );
   }
 
   const titulo =
@@ -826,10 +925,13 @@ function ConfiguracionMaterias() {
                             Agregar tema
                           </button>
                         </form>
-                        {/* S1/S7 (T4): saberes de la unidad — identificador
-                            estable + texto + nodal, alta/edición/borrado. */}
+                        {/* S1/S7 (T4) + S1 de R2.1.1: saberes del
+                            programa vinculados a los TEMAS de la unidad — un
+                            saber puede aparecer bajo varios temas
+                            (multi-vínculo); alta/edición/borrado con el
+                            distintivo «⭐ Saber prioritario» (S3). */}
                         <div style={{ marginTop: '0.5rem' }}>
-                          <strong>Saberes</strong>
+                          <strong>Saberes por tema</strong>
                           {saberes.isPending ? (
                             <p style={{ color: '#777', margin: '0.25rem 0' }}>
                               Cargando saberes…
@@ -840,107 +942,32 @@ function ConfiguracionMaterias() {
                             </p>
                           ) : (
                             <>
-                              {(saberesPorUnidad.get(u.id) ?? []).length === 0 ? (
-                                <p style={{ color: '#777', margin: '0.25rem 0' }}>
-                                  Sin saberes todavía.
-                                </p>
-                              ) : (
-                                <ul style={{ margin: '0.25rem 0' }}>
-                                  {(saberesPorUnidad.get(u.id) ?? []).map((s) =>
-                                    editandoSaber === s.id ? (
-                                      <li key={s.id}>
-                                        <form
-                                          onSubmit={(e) => {
-                                            e.preventDefault();
-                                            setAccionError(null);
-                                            setAccionOk(null);
-                                            const texto = editTexto.trim();
-                                            if (texto === '') {
-                                              setAccionError(
-                                                'El texto del saber es obligatorio.',
-                                              );
-                                              return;
-                                            }
-                                            editarSaber.mutate({
-                                              saberId: s.id,
-                                              texto,
-                                              nodalMinimo: editNodal,
-                                            });
-                                          }}
-                                        >
-                                          <strong>{s.identificadorEstable}</strong>{' '}
-                                          (identificador estable, no editable){' '}
-                                          <input
-                                            type="text"
-                                            value={editTexto}
-                                            onChange={(e) => setEditTexto(e.target.value)}
-                                            size={32}
-                                            maxLength={2000}
-                                            required
-                                          />{' '}
-                                          <label>
-                                            <input
-                                              type="checkbox"
-                                              checked={editNodal}
-                                              onChange={(e) => setEditNodal(e.target.checked)}
-                                            />{' '}
-                                            nodal mínimo
-                                          </label>{' '}
-                                          <button
-                                            type="submit"
-                                            disabled={editarSaber.isPending}
-                                          >
-                                            Guardar
-                                          </button>{' '}
-                                          <button
-                                            type="button"
-                                            onClick={() => setEditandoSaber(null)}
-                                          >
-                                            Cancelar
-                                          </button>
-                                        </form>
-                                      </li>
+                              {u.temas.map((t) => {
+                                const delTema = saberesPorTema.get(t.id) ?? [];
+                                return (
+                                  <div key={t.id} style={{ marginTop: '0.35rem' }}>
+                                    <em>{t.nombre}</em>
+                                    {delTema.length === 0 ? (
+                                      <p style={{ color: '#777', margin: '0.15rem 0' }}>
+                                        Sin saberes en este tema.
+                                      </p>
                                     ) : (
-                                      <li key={s.id}>
-                                        <strong>{s.identificadorEstable}</strong> — {s.texto}{' '}
-                                        {s.nodalMinimo && (
-                                          <em>[nodal mínimo]</em>
-                                        )}{' '}
-                                        <span style={{ color: '#777' }}>
-                                          (rev. {String(s.revisionActual)})
-                                        </span>{' '}
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setAccionError(null);
-                                            setAccionOk(null);
-                                            setEditandoSaber(s.id);
-                                            setEditTexto(s.texto);
-                                            setEditNodal(s.nodalMinimo);
-                                          }}
-                                        >
-                                          Editar
-                                        </button>{' '}
-                                        <button
-                                          type="button"
-                                          disabled={eliminarSaber.isPending}
-                                          onClick={() => {
-                                            setAccionError(null);
-                                            setAccionOk(null);
-                                            eliminarSaber.mutate(s.id);
-                                          }}
-                                        >
-                                          Eliminar
-                                        </button>
-                                      </li>
-                                    ),
-                                  )}
-                                </ul>
-                              )}
+                                      <ul style={{ margin: '0.15rem 0' }}>
+                                        {delTema.map((s) => (
+                                          <li key={s.id}>{saberItem(s)}</li>
+                                        ))}
+                                      </ul>
+                                    )}
+                                  </div>
+                                );
+                              })}
                               <form
                                 onSubmit={(e) => {
                                   e.preventDefault();
-                                  onCrearSaber(u.id);
+                                  if (programaId === null) {
+                                    return;
+                                  }
+                                  onCrearSaber(u.id, programaId);
                                 }}
                               >
                                 <input
@@ -967,8 +994,41 @@ function ConfiguracionMaterias() {
                                       }))
                                     }
                                   />{' '}
-                                  nodal mínimo
+                                  ⭐ saber prioritario
                                 </label>{' '}
+                                {u.temas.length > 0 && (
+                                  <fieldset
+                                    style={{
+                                      border: '1px solid #ccc',
+                                      padding: '0.35rem 0.75rem',
+                                      margin: '0.35rem 0',
+                                    }}
+                                  >
+                                    <legend>
+                                      Temas a vincular (multi-selección; sin
+                                      marcar = saber sin tema)
+                                    </legend>
+                                    {u.temas.map((t) => (
+                                      <label key={t.id} style={{ display: 'block' }}>
+                                        <input
+                                          type="checkbox"
+                                          checked={(saberTemas[u.id] ?? []).includes(t.id)}
+                                          onChange={(e) =>
+                                            setSaberTemas((prev) => ({
+                                              ...prev,
+                                              [u.id]: e.target.checked
+                                                ? [...(prev[u.id] ?? []), t.id]
+                                                : (prev[u.id] ?? []).filter(
+                                                    (x) => x !== t.id,
+                                                  ),
+                                            }))
+                                          }
+                                        />{' '}
+                                        {t.nombre}
+                                      </label>
+                                    ))}
+                                  </fieldset>
+                                )}{' '}
                                 <button type="submit" disabled={crearSaber.isPending}>
                                   Agregar saber
                                 </button>
@@ -982,6 +1042,32 @@ function ConfiguracionMaterias() {
                 )}
               </section>
             ))
+          )}
+
+          {/* S1 (R2.1.1): saberes del programa SIN vínculo a ningún tema —
+              lista plana a nivel programa (no cuelgan de una unidad). */}
+          {programaId !== null && (
+            <section style={{ marginTop: '1rem' }}>
+              <h3>Saberes sin tema</h3>
+              {saberes.isPending ? (
+                <p style={{ color: '#777' }}>Cargando saberes…</p>
+              ) : saberes.isError ? (
+                <p role="alert" style={{ color: '#b00020' }}>
+                  {saberes.error.message}
+                </p>
+              ) : saberesSinTema.length === 0 ? (
+                <p style={{ color: '#777' }}>
+                  Sin saberes sin tema: todos los saberes del programa están
+                  vinculados a uno o más temas.
+                </p>
+              ) : (
+                <ul style={{ margin: '0.25rem 0' }}>
+                  {saberesSinTema.map((s) => (
+                    <li key={s.id}>{saberItem(s)}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
           )}
 
           {programaId !== null && (

@@ -297,7 +297,7 @@ function Curso() {
         <p style={{ color: '#555' }}>
           Formulario de trayectorias: siempre acumulado — todos los saberes del
           catálogo de la comisión con su estado vigente, agrupados por bloque →
-          unidad. Adeudados = pendientes + sin evaluar (S4).
+          unidad → tema. Adeudados = pendientes + sin evaluar (S4).
         </p>
         {comision === undefined ? (
           <p style={{ color: '#777' }}>
@@ -339,14 +339,16 @@ function Curso() {
                     <strong>Resumen:</strong> {String(trayectoria.data.resumen.apropiados)}{' '}
                     apropiados · {String(trayectoria.data.resumen.adeudados)} adeudados
                     (pendientes + sin evaluar) ·{' '}
-                    {String(trayectoria.data.resumen.nodalesAdeudados)} nodales adeudados
+                    {String(trayectoria.data.resumen.prioritariosAdeudados)} prioritarios
+                    adeudados
                   </p>
                   {trayectoria.data.bloques.length === 0 ? (
                     <p style={{ color: '#777' }}>
                       El catálogo de saberes de la comisión está vacío.
                     </p>
                   ) : (
-                    trayectoria.data.bloques.map((b) => (
+                    <>
+                    {trayectoria.data.bloques.map((b) => (
                       <div key={b.id} style={{ marginTop: '1rem' }}>
                         <h4 style={{ marginBottom: '0.25rem' }}>
                           {b.codigo} — {b.nombre} (
@@ -363,43 +365,74 @@ function Curso() {
                                 : ''}
                               {u.nombre}
                             </strong>
-                            {u.saberes.length === 0 ? (
-                              <p style={{ color: '#777', margin: '0.25rem 0' }}>
-                                Sin saberes en esta unidad.
-                              </p>
-                            ) : (
-                              <ul style={{ margin: '0.25rem 0' }}>
-                                {u.saberes.map((s) => {
-                                  const chip = estadoChip(s.estado);
-                                  return (
-                                    <li key={s.id}>
-                                      <span
-                                        style={{
-                                          color: chip.color,
-                                          fontWeight: 'bold',
-                                        }}
-                                      >
-                                        {chip.texto}
-                                      </span>{' '}
-                                      <strong>{s.identificadorEstable}</strong> —{' '}
-                                      {s.texto}{' '}
-                                      {s.nodalMinimo && <em>[nodal mínimo]</em>}
-                                      {s.ultimaFecha !== null && (
-                                        <span style={{ color: '#777' }}>
-                                          {' '}
-                                          · última:{' '}
-                                          {s.ultimaFecha.slice(0, 10)}
-                                        </span>
-                                      )}
-                                    </li>
-                                  );
-                                })}
-                              </ul>
-                            )}
+                            {u.temas.map((t) => (
+                              <div key={t.id} style={{ margin: '0.25rem 0' }}>
+                                <em>{t.nombre}</em>
+                                {t.saberes.length === 0 ? (
+                                  <p style={{ color: '#777', margin: '0.15rem 0' }}>
+                                    Sin saberes en este tema.
+                                  </p>
+                                ) : (
+                                  <ul style={{ margin: '0.15rem 0' }}>
+                                    {t.saberes.map((s) => {
+                                      const chip = estadoChip(s.estado);
+                                      return (
+                                        <li key={s.id}>
+                                          <span
+                                            style={{
+                                              color: chip.color,
+                                              fontWeight: 'bold',
+                                            }}
+                                          >
+                                            {chip.texto}
+                                          </span>{' '}
+                                          <strong>{s.identificadorEstable}</strong> —{' '}
+                                          {s.texto}{' '}
+                                          {s.prioritario && <em>⭐ Saber prioritario</em>}
+                                          {s.ultimaFecha !== null && (
+                                            <span style={{ color: '#777' }}>
+                                              {' '}
+                                              · última:{' '}
+                                              {s.ultimaFecha.slice(0, 10)}
+                                            </span>
+                                          )}
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                )}
+                              </div>
+                            ))}
                           </div>
                         ))}
                       </div>
-                    ))
+                    ))}
+                    {trayectoria.data.sinTema.length > 0 && (
+                      <div style={{ marginTop: '1rem' }}>
+                        <h4 style={{ marginBottom: '0.25rem' }}>Saberes sin tema</h4>
+                        <ul style={{ margin: '0.25rem 0' }}>
+                          {trayectoria.data.sinTema.map((s) => {
+                            const chip = estadoChip(s.estado);
+                            return (
+                              <li key={s.id}>
+                                <span style={{ color: chip.color, fontWeight: 'bold' }}>
+                                  {chip.texto}
+                                </span>{' '}
+                                <strong>{s.identificadorEstable}</strong> — {s.texto}{' '}
+                                {s.prioritario && <em>⭐ Saber prioritario</em>}
+                                {s.ultimaFecha !== null && (
+                                  <span style={{ color: '#777' }}>
+                                    {' '}
+                                    · última: {s.ultimaFecha.slice(0, 10)}
+                                  </span>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+                    </>
                   )}
                 </div>
               ))}

@@ -12,6 +12,7 @@ import {
   type SaberItem,
   type Trayectoria,
   type UsuarioSesion,
+  type ValorNotaItem,
 } from './api';
 
 /**
@@ -229,15 +230,19 @@ export function useColumnasComision(comisionId: number) {
 }
 
 /**
- * T2 (S2): la matriz de la comisión (GET /comisiones/:id/registros) —
- * columnas + una fila por matrícula vigente con valor y estados por
- * saber taggeado. 401 → null; 403/404 → error con detalle verbatim.
+ * T2 (S2) + S4 (R2.1.1): la matriz de la comisión (GET
+ * /comisiones/:id/registros) — columnas + una fila por matrícula vigente
+ * con valor y estados por saber taggeado. Con soloPendientes cada celda
+ * trae SOLO los saberes adeudados (recuperatorios, «1.4"). 401 → null;
+ * 403/404 → error con detalle verbatim.
  */
-export function useMatrizRegistros(comisionId: number) {
+export function useMatrizRegistros(comisionId: number, soloPendientes = false) {
   return useQuery({
-    queryKey: ['comisiones', String(comisionId), 'registros'],
+    queryKey: ['comisiones', String(comisionId), 'registros', soloPendientes],
     queryFn: async (): Promise<MatrizRegistros | null> => {
-      const res = await apiFetch(`/comisiones/${String(comisionId)}/registros`);
+      const res = await apiFetch(
+        `/comisiones/${String(comisionId)}/registros${soloPendientes ? '?soloPendientes=true' : ''}`,
+      );
       if (res.status === 401) {
         return null;
       }
@@ -245,6 +250,27 @@ export function useMatrizRegistros(comisionId: number) {
         throw new Error(await leerDetalleProblema(res));
       }
       return (await res.json()) as MatrizRegistros;
+    },
+    retry: false,
+  });
+}
+
+/**
+ * S4 (R2.1.1 «1.4», T2/S2): catálogo valor_nota (GET /valores-nota) —
+ * el SELECT de la celda ofrece los ACTIVOS (código + nombre). 401 → null.
+ */
+export function useValoresNota() {
+  return useQuery({
+    queryKey: ['catalogo', 'valores-nota'],
+    queryFn: async (): Promise<ValorNotaItem[] | null> => {
+      const res = await apiFetch('/valores-nota');
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as ValorNotaItem[];
     },
     retry: false,
   });

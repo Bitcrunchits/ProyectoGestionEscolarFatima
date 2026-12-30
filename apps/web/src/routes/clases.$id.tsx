@@ -370,17 +370,25 @@ function TomaAsistencia() {
                       <option value="">elegí un saber…</option>
                       {(catalogoSaberes.data?.bloques ?? []).flatMap((b) =>
                         b.unidades.flatMap((u) =>
-                          u.saberes.map((s) => (
-                            <option
-                              key={s.comisionSaberId}
-                              value={String(s.comisionSaberId)}
-                            >
-                              {s.identificadorEstable} — {s.texto}
-                              {s.nodalMinimo ? ' [nodal mínimo]' : ''}
-                            </option>
-                          )),
+                          u.temas.flatMap((t) =>
+                            t.saberes.map((s) => (
+                              <option
+                                key={String(s.comisionSaberId) + '-' + String(t.id)}
+                                value={String(s.comisionSaberId)}
+                              >
+                                {t.nombre} — {s.texto} ({s.identificadorEstable})
+                                {s.prioritario ? ' ⭐ Saber prioritario' : ''}
+                              </option>
+                            )),
+                          ),
                         ),
                       )}
+                      {(catalogoSaberes.data?.sinTema ?? []).map((s) => (
+                        <option key={s.comisionSaberId} value={String(s.comisionSaberId)}>
+                          sin tema — {s.texto} ({s.identificadorEstable})
+                          {s.prioritario ? ' ⭐ Saber prioritario' : ''}
+                        </option>
+                      ))}
                     </select>
                   </label>
                 </p>

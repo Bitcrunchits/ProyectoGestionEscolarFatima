@@ -290,16 +290,28 @@ export interface PropuestaItem {
   createdAt: string;
 }
 
-/* ── Tipos de saberes y trayectoria (T1/T2/T4) ───────────────────────── */
+/* ── Tipos de saberes y trayectoria (T1/T2/T4; S1/S3/S4 de R2.1.1) ─── */
 
-/** Saber del catálogo del programa (S1, GET /programas/:id/saberes). */
+/** Tema vinculado a un saber vía tema_saber (S1 de R2.1.1). */
+export interface TemaRef {
+  id: number;
+  nombre: string;
+}
+
+/**
+ * Saber del catálogo del programa (S1, GET /programas/:id/saberes): el
+ * saber pertenece al PROGRAMA y se vincula a uno o más temas (temas[]);
+ * `prioritario` es el alias visible de nodalMinimo (S3).
+ */
 export interface SaberItem {
   id: number;
   identificadorEstable: string;
   texto: string;
   nodalMinimo: boolean;
+  /** Alias de nodalMinimo (S3: «saber prioritario»). */
+  prioritario: boolean;
   revisionActual: number;
-  unidad: { id: number; nombre: string };
+  temas: TemaRef[];
 }
 
 /** Saber del catálogo de la comisión (T1, GET /comisiones/:id/saberes). */
@@ -309,10 +321,16 @@ export interface SaberComisionItem {
   identificadorEstable: string;
   texto: string;
   nodalMinimo: boolean;
+  /** Alias de nodalMinimo (S3: «saber prioritario»). */
+  prioritario: boolean;
   revisionActual: number;
 }
 
-/** Catálogo de saberes de la comisión: bloques → unidades → saberes. */
+/**
+ * Catálogo de saberes de la comisión (S1 de R2.1.1):
+ * bloques → unidades → TEMAS → saberes, + lista plana sinTema con los
+ * saberes sin vínculo a ningún tema.
+ */
 export interface CatalogoSaberesComision {
   comisionId: number;
   programa: { id: number } | null;
@@ -326,9 +344,17 @@ export interface CatalogoSaberesComision {
       nombre: string;
       letraJerarquia: string | null;
       orden: number;
-      saberes: SaberComisionItem[];
+      temas: Array<{
+        id: number;
+        nombre: string;
+        numeroJerarquia: number | null;
+        orden: number;
+        saberes: SaberComisionItem[];
+      }>;
     }>;
   }>;
+  /** Saberes del catálogo sin vínculo a ningún tema (S1). */
+  sinTema: SaberComisionItem[];
 }
 
 /** Estados del seguimiento (S5, enum estado_seguimiento). */
@@ -353,13 +379,18 @@ export interface SaberTrayectoria {
   identificadorEstable: string;
   texto: string;
   nodalMinimo: boolean;
+  /** Alias de nodalMinimo (S3: «saber prioritario»). */
+  prioritario: boolean;
   /** null = sin registro (el formulario lo trata como sin evaluar). */
   estado: EstadoSeguimiento | null;
   ultimaFecha: string | null;
   ultimoDocenteId: number | null;
 }
 
-/** Vista de trayectoria por matrícula (S3/S4): siempre acumulado. */
+/**
+ * Vista de trayectoria por matrícula (S3/S4): siempre acumulado, agrupada
+ * por bloque → unidad → TEMA → saberes (+ lista sinTema, S1 de R2.1.1).
+ */
 export interface Trayectoria {
   comisionId: number;
   matriculaId: number;
@@ -373,11 +404,25 @@ export interface Trayectoria {
       nombre: string;
       letraJerarquia: string | null;
       orden: number;
-      saberes: SaberTrayectoria[];
+      temas: Array<{
+        id: number;
+        nombre: string;
+        numeroJerarquia: number | null;
+        orden: number;
+        saberes: SaberTrayectoria[];
+      }>;
     }>;
   }>;
-  /** S4: adeudados = pendiente + sin evaluar (+ sin registro). */
-  resumen: { apropiados: number; adeudados: number; nodalesAdeudados: number };
+  /** Saberes sin vínculo a ningún tema (S1 de R2.1.1). */
+  sinTema: SaberTrayectoria[];
+  /** S4: adeudados = pendiente + sin evaluar (+ sin registro), por saber
+   * DISTINTO; prioritariosAdeudados es alias de nodalesAdeudados (S3). */
+  resumen: {
+    apropiados: number;
+    adeudados: number;
+    nodalesAdeudados: number;
+    prioritariosAdeudados: number;
+  };
 }
 
 /* ── Tipos de registros: la planilla de evaluación (T2, S1-S5) ───────── */
@@ -391,8 +436,9 @@ export interface SaberTagColumna {
 
 /**
  * S1 (CB1): columna de evaluación de la comisión — encabezado, fecha,
- * bloque del programa y tags de saberes. El identificador 'E000x' lo
- * genera la API y nunca cambia.
+ * hora opcional (S4), bloque del programa y tags de saberes. El
+ * identificador 'E000x' lo genera la API y nunca cambia. unidades/temas
+ * (S4): los contenidos evaluados, derivados de los saberes taggeados.
  */
 export interface ColumnaItem {
   id: number;
@@ -400,15 +446,22 @@ export interface ColumnaItem {
   identificadorEstable: string;
   encabezado: string;
   fecha: string;
+  /** S4: hora del examen 'HH:MM:SS' (null = sin hora). */
+  hora: string | null;
   programaBloqueId: number;
   bloque: { codigo: string; nombre: string } | null;
   orden: number;
+  /** S4: unidades/temas evaluados derivados de los saberes taggeados. */
+  unidades: Array<{ id: number; nombre: string }>;
+  temas: Array<{ id: number; nombre: string; unidadId: number }>;
   saberes: SaberTagColumna[];
 }
 
 /**
- * S2: celda de la planilla — valor vigente ('1'-'10' | 'ENC' | 'Ausente'
- * como texto almacenado) + estado por saber taggeado en la columna.
+ * S2/S4: celda de la planilla — valor vigente (código del catálogo
+ * valor_nota) + estado por saber taggeado con etiqueta visible.
+ * Con ?soloPendientes=true cada celda trae SOLO los saberes adeudados
+ * (recuperatorios, «1.4» del documento).
  */
 export interface CeldaMatriz {
   columnaId: number;
@@ -416,6 +469,8 @@ export interface CeldaMatriz {
   tipoValor: string | null;
   saberes: Array<{
     comisionSaberId: number;
+    identificadorEstable: string;
+    texto: string;
     estado: EstadoSeguimiento;
     fecha: string | null;
   }>;
@@ -448,5 +503,20 @@ export interface CeldaGuardada {
   }>;
 }
 
-/** Valor aceptado por el guardado de celda (S2/L2 «siempre manual»). */
-export type ValorNota = number | 'ENC' | 'Ausente';
+/**
+ * S4: valor del catálogo valor_nota (GET /valores-nota, T2/S2 de
+ * R2.1.1) — el SELECT de la celda muestra código + nombre; los inactivos
+ * no se ofrecen para nuevos guardados.
+ */
+export interface ValorNotaItem {
+  id: number;
+  codigo: string;
+  nombre: string;
+  equivalenciaNumerica: number | null;
+  orden: number;
+  activo: boolean;
+  configurable: boolean;
+}
+
+/** Valor aceptado por el guardado de celda: un código del catálogo. */
+export type ValorNota = string;
