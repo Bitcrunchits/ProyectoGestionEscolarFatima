@@ -109,6 +109,52 @@ export class EstructuraService {
   }
 
   /**
+   * Divisiones con su contexto legible (curso, ciclo formativo, turno y
+   * ciclo lectivo) para los selects de la pantalla de asignaciones: una
+   * división «1.1» no se puede distinguir sin su curso y su año.
+   */
+  async listarDivisiones(
+    page: number,
+    pageSize: number,
+  ): Promise<{
+    data: Array<{
+      id: number;
+      cursoId: number;
+      turnoId: number;
+      nombre: string;
+      curso: { id: number; numero: number };
+      cicloFormativo: { id: number; nombre: string };
+      turno: { id: number; nombre: string };
+      cicloLectivo: { id: number; anio: number };
+    }>;
+    total: number;
+  }> {
+    const data = await this.db
+      .select({
+        id: division.id,
+        cursoId: division.cursoId,
+        turnoId: division.turnoId,
+        nombre: division.nombre,
+        curso: { id: curso.id, numero: curso.numero },
+        cicloFormativo: { id: cicloFormativo.id, nombre: cicloFormativo.nombre },
+        turno: { id: turno.id, nombre: turno.nombre },
+        cicloLectivo: { id: cicloLectivo.id, anio: cicloLectivo.anio },
+      })
+      .from(division)
+      .innerJoin(curso, eq(division.cursoId, curso.id))
+      .innerJoin(cicloFormativo, eq(curso.cicloFormativoId, cicloFormativo.id))
+      .innerJoin(turno, eq(division.turnoId, turno.id))
+      .innerJoin(cicloLectivo, eq(turno.cicloLectivoId, cicloLectivo.id))
+      .orderBy(asc(cicloLectivo.anio), asc(curso.numero), asc(division.nombre))
+      .limit(pageSize)
+      .offset((page - 1) * pageSize);
+    const [conteo] = await this.db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(division);
+    return { data, total: conteo?.total ?? 0 };
+  }
+
+  /**
    * S3 (preceptoria-y-edicion): comisiones con materia y división unidas
    * (nombre legible) para la pantalla de asignaciones de Preceptoría.
    */
@@ -121,24 +167,55 @@ export class EstructuraService {
       materiaId: number;
       divisionId: number;
       materia: { id: number; nombre: string };
-      division: { id: number; nombre: string };
+      division: {
+        id: number;
+        nombre: string;
+        curso: { id: number; numero: number };
+        cicloFormativo: { id: number; nombre: string };
+        cicloLectivo: { id: number; anio: number };
+      };
     }>;
     total: number;
   }> {
-    const data = await this.db
+    // Selección plana + armado en JS: drizzle no tipa objetos anidados de
+    // más de un nivel en select().
+    const filas = await this.db
       .select({
         id: comision.id,
         materiaId: comision.materiaId,
         divisionId: comision.divisionId,
-        materia: { id: materia.id, nombre: materia.nombre },
-        division: { id: division.id, nombre: division.nombre },
+        materiaNombre: materia.nombre,
+        divisionNombre: division.nombre,
+        cursoId: curso.id,
+        cursoNumero: curso.numero,
+        cicloFormativoId: cicloFormativo.id,
+        cicloFormativoNombre: cicloFormativo.nombre,
+        cicloLectivoId: cicloLectivo.id,
+        cicloLectivoAnio: cicloLectivo.anio,
       })
       .from(comision)
       .innerJoin(materia, eq(comision.materiaId, materia.id))
       .innerJoin(division, eq(comision.divisionId, division.id))
-      .orderBy(asc(comision.id))
+      .innerJoin(curso, eq(division.cursoId, curso.id))
+      .innerJoin(cicloFormativo, eq(curso.cicloFormativoId, cicloFormativo.id))
+      .innerJoin(turno, eq(division.turnoId, turno.id))
+      .innerJoin(cicloLectivo, eq(turno.cicloLectivoId, cicloLectivo.id))
+      .orderBy(asc(cicloLectivo.anio), asc(curso.numero), asc(division.nombre), asc(comision.id))
       .limit(pageSize)
       .offset((page - 1) * pageSize);
+    const data = filas.map((f) => ({
+      id: f.id,
+      materiaId: f.materiaId,
+      divisionId: f.divisionId,
+      materia: { id: f.materiaId, nombre: f.materiaNombre },
+      division: {
+        id: f.divisionId,
+        nombre: f.divisionNombre,
+        curso: { id: f.cursoId, numero: f.cursoNumero },
+        cicloFormativo: { id: f.cicloFormativoId, nombre: f.cicloFormativoNombre },
+        cicloLectivo: { id: f.cicloLectivoId, anio: f.cicloLectivoAnio },
+      },
+    }));
     const [conteo] = await this.db
       .select({ total: sql<number>`count(*)::int` })
       .from(comision);

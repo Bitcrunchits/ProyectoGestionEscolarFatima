@@ -208,7 +208,7 @@ export class DivisionesController {
   @Get()
   async listar(@Query() query: Record<string, unknown> | undefined) {
     const { page, pageSize } = parsearPaginacion(query);
-    const { data, total } = await this.estructura.divisiones.listar(page, pageSize);
+    const { data, total } = await this.estructura.listarDivisiones(page, pageSize);
     return pagina(data, page, pageSize, total);
   }
 

@@ -4,6 +4,7 @@ import { useState, type CSSProperties, type FormEvent } from 'react';
 import { ROLES } from '@fatima/shared';
 import {
   apiFetch,
+  etiquetaDivision,
   leerDetalleProblema,
   type AsignacionDocenteItem,
   type AsignacionHorariaItem,
@@ -412,7 +413,7 @@ function PantallaAsignaciones() {
                 <option value="">elegí…</option>
                 {(divisiones.data ?? []).map((d) => (
                   <option key={d.id} value={String(d.id)}>
-                    {d.nombre}
+                    {etiquetaDivision(d)}
                   </option>
                 ))}
               </select>
@@ -459,7 +460,7 @@ function PantallaAsignaciones() {
               <tr>
                 <th style={th}>Comisión</th>
                 <th style={th}>Materia</th>
-                <th style={th}>División</th>
+                <th style={th}>Curso y división</th>
                 <th style={th}>Docentes</th>
                 <th style={th} />
               </tr>
@@ -469,7 +470,10 @@ function PantallaAsignaciones() {
                 <tr key={c.id}>
                   <td style={td}>{String(c.id)}</td>
                   <td style={td}>{c.materia.nombre}</td>
-                  <td style={td}>{c.division.nombre}</td>
+                  <td style={td}>
+                    Curso {String(c.division.curso.numero)}.º · División {c.division.nombre} ·{' '}
+                    {String(c.division.cicloLectivo.anio)}
+                  </td>
                   <td style={td}>{docentesDeComision(c.id).join('; ') || '—'}</td>
                   <td style={td}>
                     <button
@@ -500,8 +504,9 @@ function PantallaAsignaciones() {
         ) : (
           <>
             <h3 style={{ marginBottom: '0.25rem' }}>
-              {comision.materia.nombre} — División {comision.division.nombre} (división{' '}
-              {String(comision.divisionId)})
+              {comision.materia.nombre} — Curso {String(comision.division.curso.numero)}.º ·
+              División {comision.division.nombre} · Ciclo{' '}
+              {String(comision.division.cicloLectivo.anio)}
             </h3>
             {horario.isPending ? (
               <p>Cargando horario…</p>

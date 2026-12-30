@@ -225,12 +225,21 @@ export interface UsuarioItem {
   activo: boolean;
 }
 
-/** División del catálogo (GET /divisiones). */
+/** División del catálogo (GET /divisiones) con su contexto legible. */
 export interface DivisionItem {
   id: number;
   cursoId: number;
   turnoId: number;
   nombre: string;
+  curso: { id: number; numero: number };
+  cicloFormativo: { id: number; nombre: string };
+  turno: { id: number; nombre: string };
+  cicloLectivo: { id: number; anio: number };
+}
+
+/** Etiqueta legible de una división: curso, división, ciclo formativo y año. */
+export function etiquetaDivision(d: DivisionItem): string {
+  return `Curso ${String(d.curso.numero)}.º · División ${d.nombre} · ${d.cicloFormativo.nombre} · Ciclo ${String(d.cicloLectivo.anio)}`;
 }
 
 /** Comisión con materia y división unidas (GET /comisiones, S3). */
@@ -239,7 +248,13 @@ export interface ComisionItem {
   materiaId: number;
   divisionId: number;
   materia: { id: number; nombre: string };
-  division: { id: number; nombre: string };
+  division: {
+    id: number;
+    nombre: string;
+    curso: { id: number; numero: number };
+    cicloFormativo: { id: number; nombre: string };
+    cicloLectivo: { id: number; anio: number };
+  };
 }
 
 /** Asignación docente (GET /asignaciones-docente?comisionId=…, S3). */
