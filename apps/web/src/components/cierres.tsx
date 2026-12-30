@@ -475,7 +475,7 @@ export function SeccionCierres({ comisionId }: { comisionId: number }) {
                             {confirmado && (
                               <span style={{ color: '#0a7a0a', whiteSpace: 'nowrap' }}>
                                 {' '}
-                                ✔ en Preceptoría
+                                ✔ en Preceptoría — lo edita Preceptoría con auditoría; el docente ya no puede modificarlo
                               </span>
                             )}
                           </td>
@@ -540,10 +540,10 @@ export function SeccionCierres({ comisionId }: { comisionId: number }) {
                               return (
                                 <span
                                   key={e.comisionSaberId}
-                                  title={e.texto}
+                                  title={`${e.identificadorEstable} — ${e.texto}`}
                                   style={{
                                     display: 'inline-block',
-                                    border: '1px solid #ccc',
+                                    border: `1px solid ${chip.color}`,
                                     borderRadius: 8,
                                     padding: '0 0.4rem',
                                     margin: '0 0.25rem 0.25rem 0',
@@ -551,7 +551,7 @@ export function SeccionCierres({ comisionId }: { comisionId: number }) {
                                     whiteSpace: 'nowrap',
                                   }}
                                 >
-                                  {chip.texto} {e.identificadorEstable}
+                                  {chip.texto} {e.texto}
                                   {e.prioritario ? ' ⭐' : ''}
                                 </span>
                               );
