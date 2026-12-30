@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -23,6 +24,7 @@ import {
   registroNotaRevision,
   saber,
   seguimientoSaber,
+  valorNota,
 } from '../../db/schema';
 import { traducirErrorPg } from '../../common/db-errors';
 import { hoyISO } from '../../common/fechas';
@@ -335,12 +337,13 @@ export class RegistrosService {
   }
 
   /**
-   * S3 (L2 «siempre manual»): guardado de UNA celda — valor vigente por
-   * (matrícula, columna) + marcas manuales por saber taggeado. Validaciones
-   * ANTES de escribir: matrícula vigente HOY en la división de la comisión
-   * (inv. 7) → 422; columna de la comisión → 422; cada marca ∈ tags de la
-   * columna → 422 listando ofensores (un saber sin tag no puede marcarse
-   * acá, L1). Efecto en UNA transacción:
+   * S3 (L2 «siempre manual» + S2 de R2.1.1): guardado de UNA celda — valor
+   * vigente por (matrícula, columna) + marcas manuales por saber taggeado.
+   * Validaciones ANTES de escribir: matrícula vigente HOY en la división de
+   * la comisión (inv. 7) → 422; columna de la comisión → 422; cada marca ∈
+   * tags de la columna → 422 listando ofensores (un saber sin tag no puede
+   * marcarse acá, L1); valor ∈ catálogo valor_nota ACTIVO → 400. Efecto en
+   * UNA transacción:
    * - el valor vigente anterior pasa a historial (vigente=false) con su
    *   fila de revisión preservando el valor (registro_nota_revision) y se
    *   inserta el nuevo vigente (registro_nota_vigente_uq);
@@ -388,6 +391,19 @@ export class RegistrosService {
         if (fuera.length > 0) {
           throw new UnprocessableEntityException(
             `los saberes ${fuera.map((m) => String(m.comisionSaberId)).join(', ')} no están etiquetados en la columna ${String(data.columnaId)}`,
+          );
+        }
+
+        // S2 (flujo-docente R2.1.1): el valor debe ser un código ACTIVO del
+        // catálogo valor_nota; 400 problem+json nombrando el ofensor.
+        const [valorOk] = await tx
+          .select({ id: valorNota.id })
+          .from(valorNota)
+          .where(and(eq(valorNota.codigo, data.valor), eq(valorNota.activo, true)))
+          .limit(1);
+        if (valorOk === undefined) {
+          throw new BadRequestException(
+            `valor '${data.valor}' no pertenece al catálogo valor_nota (o está inactivo)`,
           );
         }
 
@@ -752,7 +768,8 @@ export interface CeldaGuardada {
   columnaId: number;
   matriculaId: number;
   registroId: number;
-  /** Valor almacenado (texto: '1'-'10' | 'ENC' | 'Ausente'). */
+  /** Código del catálogo valor_nota guardado (S2 de R2.1.1: NE, B, MB, OP,
+   * AUS, 7-10, AP, EXE, LIB…). */
   valor: string;
   tipoValor: string;
   /** true si había un valor previo (se creó la fila de revisión). */

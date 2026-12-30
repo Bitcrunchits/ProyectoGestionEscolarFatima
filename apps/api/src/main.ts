@@ -47,8 +47,27 @@ async function bootstrap(): Promise<void> {
     .addTag('Health')
     .addTag('Estructura')
     .addTag('Legajos')
-    .addTag('Curso')
-    .addTag('Programa')
+    .addTag(
+      'Curso',
+      'Libro de aula y clases: bloque → unidad → temas (la unidad filtra los temas).',
+    )
+    .addTag('Programa', 'Programa anual: bloques → unidades → temas (docente dueño del programa).')
+    .addTag(
+      'Saberes',
+      'Saberes del programa anual vinculados a uno o más temas (tema_saber) con un único seguimiento por (matrícula, comisión_saber). nodalMinimo = saber prioritario (antes «nodal mínimo»); la API lo expone también con el alias prioritario.',
+    )
+    .addTag(
+      'Seguimiento',
+      'Seguimiento por alumno y vista de trayectoria (bloque → unidad → tema → saberes). El campo nodalMinimo (alias prioritario) marca el saber prioritario (antes «nodal mínimo»).',
+    )
+    .addTag(
+      'Registros',
+      'Planilla de evaluación: columnas + matriz. El valor de la celda es un código del catálogo valor_nota (saber prioritario = antes «nodal mínimo»).',
+    )
+    .addTag(
+      'Valores de nota',
+      'Catálogo valor_nota (S2 de flujo-docente-r211): la escala de la celda de Registros (NE, B, MB, OP, AUS, 7-10, AP, EXE, LIB), editable por Preceptoría/Administración.',
+    )
     .addTag('Horario')
     .build();
   const document = SwaggerModule.createDocument(app, config);

@@ -2,7 +2,7 @@ import { ROLES } from '@fatima/shared';
 import { hash } from 'bcryptjs';
 import { loadEnv } from '../config/env';
 import { createDatabase } from './client';
-import { area, estadoAsistencia, institucion, materia, usuario } from './schema';
+import { area, estadoAsistencia, institucion, materia, usuario, valorNota } from './schema';
 
 // ADR 0015: bcryptjs (JS puro) con coste 12.
 const BCRYPT_COST = 12;
@@ -55,6 +55,25 @@ const ESTADOS_ASISTENCIA = [
   },
 ] as const;
 
+// Catálogo valor_nota (T2, S2 de flujo-docente-r211): la escala de la celda
+// de Registros, editable por Preceptoría (configurable=true). NE/EXE/LIB y
+// AUS sin equivalencia numérica; MB vale 8 (el docente elige 8 o 9 según la
+// evidencia); AP equivale a 7. Siembra idempotente por código.
+const VALORES_NOTA = [
+  { codigo: 'NE', nombre: 'No entrega', equivalenciaNumerica: null, orden: 1 },
+  { codigo: 'B', nombre: 'Bien', equivalenciaNumerica: 7, orden: 2 },
+  { codigo: 'MB', nombre: 'Muy bien', equivalenciaNumerica: 8, orden: 3 },
+  { codigo: 'OP', nombre: 'Óptimo', equivalenciaNumerica: 10, orden: 4 },
+  { codigo: 'AUS', nombre: 'Ausente', equivalenciaNumerica: null, orden: 5 },
+  { codigo: '7', nombre: '7', equivalenciaNumerica: 7, orden: 6 },
+  { codigo: '8', nombre: '8', equivalenciaNumerica: 8, orden: 7 },
+  { codigo: '9', nombre: '9', equivalenciaNumerica: 9, orden: 8 },
+  { codigo: '10', nombre: '10', equivalenciaNumerica: 10, orden: 9 },
+  { codigo: 'AP', nombre: 'Aprobado', equivalenciaNumerica: 7, orden: 10 },
+  { codigo: 'EXE', nombre: 'Exceptuado', equivalenciaNumerica: null, orden: 11 },
+  { codigo: 'LIB', nombre: 'Libre', equivalenciaNumerica: null, orden: 12 },
+] as const;
+
 async function seed(): Promise<void> {
   const env = loadEnv(process.env);
   const { db, pool } = createDatabase(env.DATABASE_URL);
@@ -96,6 +115,13 @@ async function seed(): Promise<void> {
         .values(ESTADOS_ASISTENCIA.map((e) => ({ ...e, configurable: true })))
         .onConflictDoNothing({ target: estadoAsistencia.codigo });
 
+      // Catálogo valor_nota (T2, S2 de flujo-docente-r211), extensible por
+      // Preceptoría; idempotente por código dentro de la misma transacción.
+      await tx
+        .insert(valorNota)
+        .values(VALORES_NOTA.map((v) => ({ ...v, configurable: true })))
+        .onConflictDoNothing({ target: valorNota.codigo });
+
       // S2: áreas del mock — area_nombre_uq permite onConflictDoNothing.
       const areasInsertadas = await tx
         .insert(area)
@@ -135,7 +161,7 @@ async function seed(): Promise<void> {
         ? ' mock de áreas/materias ya aplicado (nada nuevo).'
         : ` áreas creadas: ${areasCreadas.map((a) => `${a.nombre} (id ${String(a.id)})`).join(', ') || '—'}; materias creadas: ${materiasCreadas.map((m) => `${m.nombre} (id ${String(m.id)})`).join(', ') || '—'}.`;
     console.log(
-      `Seed aplicado: institución "${INSTITUCION_NOMBRE}", super admin DNI ${env.SUPER_ADMIN_DNI} (rol ${ROLES.ADMIN}, debe_cambiar_contrasena=true), ${String(ESTADOS_ASISTENCIA.length)} estados de asistencia.${resumenMock}`,
+      `Seed aplicado: institución "${INSTITUCION_NOMBRE}", super admin DNI ${env.SUPER_ADMIN_DNI} (rol ${ROLES.ADMIN}, debe_cambiar_contrasena=true), ${String(ESTADOS_ASISTENCIA.length)} estados de asistencia, ${String(VALORES_NOTA.length)} valores de nota.${resumenMock}`,
     );
   } finally {
     await pool.end();

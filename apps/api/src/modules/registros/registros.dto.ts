@@ -38,38 +38,40 @@ export const actualizarColumnaSchema = crearColumnaSchema.partial();
 export type ActualizarColumna = z.infer<typeof actualizarColumnaSchema>;
 
 /**
- * S2 (L2 «siempre manual»): valores de la celda — escala numérica 1-10
- * (deriva de columna_nota.escala) o los textos institucionales 'ENC' /
- * 'Ausente'. La nota NUNCA toca los estados de los saberes: solo se
- * persiste como valor de la celda.
+ * S2 (flujo-docente R2.1.1): valor de la celda — un CÓDIGO del catálogo
+ * valor_nota (NE, B, MB, OP, AUS, 7, 8, 9, 10, AP, EXE, LIB + los que la
+ * institución agregue). La pertenencia al catálogo la valida el servicio
+ * contra la base (400 problem+json nombrando el ofensor). La nota NUNCA
+ * toca los estados de los saberes: solo se persiste como valor de la celda.
  */
-export const valorNotaSchema = z.union(
-  [
-    z
-      .number({ error: 'valor debe ser un número entero 1-10, ENC o Ausente' })
-      .int('valor numérico debe ser un entero 1-10')
-      .min(1, 'valor numérico debe ser 1-10')
-      .max(10, 'valor numérico debe ser 1-10'),
-    z.literal('ENC'),
-    z.literal('Ausente'),
-  ],
-  { error: 'valor debe ser un número entero 1-10, ENC o Ausente' },
-);
-export type ValorNota = z.infer<typeof valorNotaSchema>;
+export const valorNotaSchema = z
+  .string({ error: 'valor es requerido: un código del catálogo valor_nota (p. ej. MB)' })
+  .trim()
+  .min(1, 'es requerido')
+  .max(20, 'máximo 20 caracteres');
+export type ValorNota = string;
 
-/** tipo_valor de registro_nota según el valor guardado. */
-export function tipoValorDe(valor: ValorNota): 'numero' | 'enc' | 'ausente' {
-  if (typeof valor === 'number') {
+/**
+ * tipo_valor de registro_nota según el código guardado (S2 de R2.1.1):
+ * 'numero' para los códigos numéricos ('7'-'10'), 'ausente' para AUS,
+ * 'enc' (no entrega) para NE y 'conceptual' para el resto (B, MB, OP, AP,
+ * EXE, LIB…). Los valores históricos previos ('1'-'6', 'ENC', 'Ausente')
+ * se conservan tal cual en la base; solo los guardados NUEVOS pasan por
+ * el catálogo.
+ */
+export function tipoValorDe(valor: ValorNota): 'numero' | 'enc' | 'ausente' | 'conceptual' {
+  if (/^[0-9]+$/.test(valor)) {
     return 'numero';
   }
-  return valor === 'ENC' ? 'enc' : 'ausente';
+  return valor === 'AUS' ? 'ausente' : valor === 'NE' ? 'enc' : 'conceptual';
 }
 
 /**
- * S3 (L2): guardado de una celda de la planilla — valor vigente por
- * (matrícula, columna) + estados MANUALES por saber taggeado en la columna
- * (solo los etiquetados: un saber sin tag no puede marcarse acá, 422). Si
- * saberes se omite, solo se guarda la nota.
+ * S3 (L2 + S2 de R2.1.1): guardado de una celda de la planilla — valor
+ * vigente por (matrícula, columna) — un código del catálogo valor_nota —
+ * + estados MANUALES por saber taggeado en la columna (solo los
+ * etiquetados: un saber sin tag no puede marcarse acá, 422). Si saberes se
+ * omite, solo se guarda la nota.
  */
 export const guardarCeldaSchema = z.object({
   columnaId: idPositivo('columnaId'),

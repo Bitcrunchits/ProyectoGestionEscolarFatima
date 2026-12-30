@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   date,
   foreignKey,
   index,
@@ -105,6 +106,31 @@ export const registroNota = pgTable(
       columns: [t.matriculaId, t.divisionId],
       foreignColumns: [matricula.id, matricula.divisionId],
     }).onDelete('restrict'),
+  ],
+);
+
+// VALOR_NOTA (flujo-docente R2.1.1 S2): catálogo de la escala de la celda de
+// Registros — NE, B, MB, OP, AUS, 7, 8, 9, 10, AP, EXE, LIB — sembrado e
+// idempotente, editable por Preceptoría (renombrar/desactivar) y extensible
+// con los valores que la institución agregue. equivalencia_numerica es la
+// nota numérica equivalente para informes (NE/EXE/LIB/AUS sin equivalencia).
+// registro_nota.valor guarda el código; el borrado es lógico (activo=false)
+// cuando el código ya fue usado en celdas.
+export const valorNota = pgTable(
+  'valor_nota',
+  {
+    id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
+    codigo: varchar('codigo', { length: 20 }).notNull(),
+    nombre: text('nombre').notNull(),
+    equivalenciaNumerica: integer('equivalencia_numerica'),
+    orden: integer('orden').notNull().default(0),
+    activo: boolean('activo').notNull().default(true),
+    configurable: boolean('configurable').notNull().default(true),
+    ...timestamps(),
+  },
+  (t) => [
+    unique('valor_nota_codigo_uq').on(t.codigo),
+    check('valor_nota_codigo_no_vacio_check', sql`length(trim(${t.codigo})) > 0`),
   ],
 );
 

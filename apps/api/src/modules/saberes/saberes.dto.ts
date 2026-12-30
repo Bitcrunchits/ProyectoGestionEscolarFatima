@@ -2,10 +2,11 @@ import { z } from 'zod';
 import { idPositivo } from '../estructura/estructura.dto';
 
 /**
- * DTOs zod del módulo saberes (T1/T2: S1, S4, S5, S7; L1/L2): catálogo de
- * saberes por unidad, catálogo por comisión (comision_saber), seguimiento
- * por alumno y vista de trayectoria. Parsed en el controlador ANTES del
- * servicio; camelCase en JSON (ADR 0014).
+ * DTOs zod del módulo saberes (T1/T2: S1, S4, S5, S7; L1/L2 de
+ * flujo-docente-r211): catálogo de saberes por PROGRAMA (S1: el saber
+ * pertenece al programa y se vincula a temas vía tema_saber), catálogo por
+ * comisión (comision_saber), seguimiento por alumno y vista de trayectoria.
+ * Parsed en el controlador ANTES del servicio; camelCase en JSON (ADR 0014).
  */
 
 /** Estados del enum estado_seguimiento (DER §6, schema common.ts). */
@@ -26,26 +27,48 @@ const nodalMinimo = z
   .boolean({ error: 'nodalMinimo debe ser true o false' })
   .optional();
 
+/** S1 (flujo-docente L2): ids de temas para el multi-vínculo tema_saber. */
+const temaIds = z.array(idPositivo('temaIds[]')).optional();
+
 /**
- * S1 (L1): alta de saber en la unidad — texto y marca opcional de nodal
- * mínimo. El identificador estable lo genera el servicio; programa_anual_id
- * se deriva del programa de la unidad (input de cliente ignorado).
+ * S1 (flujo-docente R2.1.1 L2): alta de saber a NIVEL PROGRAMA — el saber
+ * pertenece al programa anual y se vincula opcionalmente a uno o más temas
+ * del MISMO programa vía tema_saber (422 si algún tema es de otro programa).
+ * El identificador estable lo genera el servicio; programa_anual_id viene
+ * de la URL (input de cliente ignorado); unidad_id queda null (columna
+ * legacy de la decisión anterior «saber por unidad»).
  */
 export const crearSaberSchema = z.object({
   texto: textoSaber,
   nodalMinimo,
+  temaIds,
 });
 export type CrearSaber = z.infer<typeof crearSaberSchema>;
 
 /**
- * S7 (L2): edición flexible del saber — texto, nodal y unidad destino. El
- * identificador estable NO es editable (DER §5, invariante 10); cambiar el
- * texto incrementa revision_actual (rastro mínimo de revisiones).
+ * DEPRECADO (S1): alias de compatibilidad del alta por unidad
+ * (POST /unidades/:id/saberes, consumido por la web hasta Registros v2).
+ * Crea el saber a nivel programa (de la unidad) y lo vincula a TODOS los
+ * temas de esa unidad — misma traducción que el backfill de la migración
+ * 0004. Sin temaIds: la unidad no elige temas.
+ */
+export const crearSaberDeUnidadSchema = z.object({
+  texto: textoSaber,
+  nodalMinimo,
+});
+export type CrearSaberDeUnidad = z.infer<typeof crearSaberDeUnidadSchema>;
+
+/**
+ * S7 (L2) + S1 (flujo-docente R2.1.1): edición del saber — texto, marca de
+ * prioritario (nodalMinimo) y temaIds, que reemplaza los vínculos tema_saber
+ * POR COMPLETO (misma semántica que los tags de saberes de las columnas).
+ * El identificador estable NO es editable (DER §5, invariante 10); cambiar
+ * el texto incrementa revision_actual (rastro mínimo de revisiones).
  */
 export const actualizarSaberSchema = z.object({
   texto: textoSaber.optional(),
   nodalMinimo,
-  unidadId: idPositivo('unidadId').optional(),
+  temaIds,
 });
 export type ActualizarSaber = z.infer<typeof actualizarSaberSchema>;
 

@@ -17,7 +17,7 @@ import { traducirErrorPg } from '../../common/db-errors';
 import { hoyISO } from '../../common/fechas';
 import type { UsuarioAutenticado } from '../auth/auth.constants';
 import { CursoService } from '../curso/curso.service';
-import { SaberesService } from './saberes.service';
+import { SaberesService, agruparCatalogoPorTemas, type FilaCatalogoTema } from './saberes.service';
 import type { EstadoSeguimiento, OrigenEvidencia, RegistrarSeguimiento } from './saberes.dto';
 
 /** Tipo del cliente dentro de una transacción Drizzle (mismos builders). */
@@ -187,16 +187,18 @@ export class SeguimientoService {
   }
 
   /**
-   * T2 (S3/S4): vista de trayectoria de una matrícula — el formulario
-   * acumulado. SIEMPRE acumulado (S3): todos los saberes del catálogo de la
-   * comisión (auto-provisionado, idempotente) con su estado vigente,
-   * agrupados por bloque → unidad (así se ve de qué cuatrimestre es cada
-   * deuda, DER §7). Resumen (S4): adeudados = TODOS los pendientes —
-   * 'pendiente', 'sin_evaluar' y sin registro (estado null); la marca de
-   * nodal mínimo sigue visible y nodalesAdeudados es el subconjunto nodal de
-   * los adeudados. NO es un informe: sin corte ni snapshot congelado; es la
-   * trayectoria viva que alimentará el informe futuro. Lectura para el
-   * docente de la comisión o Preceptoría (ADR 0008).
+   * T2 (S3/S4 + S1 de R2.1.1): vista de trayectoria de una matrícula — el
+   * formulario acumulado. SIEMPRE acumulado (S3): todos los saberes del
+   * catálogo de la comisión (auto-provisionado, idempotente) con su estado
+   * vigente, agrupados por bloque → unidad → TEMA → saberes. Un saber
+   * vinculado a varios temas aparece BAJO CADA TEMA con el MISMO estado (el
+   * seguimiento es único por (matrícula, comisión_saber), L2: acreditar vía
+   * un tema lo muestra apropiado en todos). Resumen (S4): conteos por saber
+   * DISTINCTO — adeudados = TODOS los pendientes ('pendiente',
+   * 'sin_evaluar' y sin registro, estado null); la marca de prioritario
+   * (antes nodal mínimo, S3) sigue visible. NO es un informe: sin corte ni
+   * snapshot congelado; es la trayectoria viva que alimentará el informe
+   * futuro. Lectura para el docente de la comisión o Preceptoría (ADR 0008).
    */
   async trayectoria(
     usuario: UsuarioAutenticado,
@@ -241,66 +243,81 @@ export class SeguimientoService {
     }
 
     const filasCatalogo = await this.saberes.filasCatalogo(this.db, comisionId);
-    const bloques = new Map<number, Trayectoria['bloques'][number]>();
-    const unidades = new Map<number, Trayectoria['bloques'][number]['unidades'][number]>();
-    let apropiados = 0;
-    let adeudados = 0;
-    let nodalesAdeudados = 0;
+    const sinTemaFilas = await this.saberes.saberesSinTema(this.db, comisionId);
 
-    for (const f of filasCatalogo) {
-      let bloque = bloques.get(f.programaBloqueId);
-      if (bloque === undefined) {
-        bloque = {
-          id: f.programaBloqueId,
-          codigo: f.bloqueCodigo,
-          nombre: f.bloqueNombre,
-          cuatrimestre: f.cuatrimestre,
-          unidades: [],
-        };
-        bloques.set(f.programaBloqueId, bloque);
-      }
-      let unidad = unidades.get(f.unidadId);
-      if (unidad === undefined) {
-        unidad = {
-          id: f.unidadId,
-          nombre: f.unidadNombre,
-          letraJerarquia: f.letraJerarquia,
-          orden: f.unidadOrden,
-          saberes: [],
-        };
-        unidades.set(f.unidadId, unidad);
-        bloque.unidades.push(unidad);
-      }
-
+    const saberDe = (f: {
+      saberId: number;
+      comisionSaberId: number;
+      identificadorEstable: string;
+      texto: string;
+      nodalMinimo: boolean;
+    }): SaberTrayectoria => {
       const vigente = estadoPorComisionSaber.get(f.comisionSaberId);
-      // Sin registro (null) se trata como 'sin_evaluar' en el formulario.
-      const estado = vigente?.estado ?? null;
-      if (estado === 'apropiado') {
-        apropiados++;
-      } else {
-        // S4: pendiente, sin_evaluar y sin registro cuentan como adeudados.
-        adeudados++;
-        if (f.nodalMinimo) {
-          nodalesAdeudados++;
-        }
-      }
-      unidad.saberes.push({
+      return {
         id: f.saberId,
         comisionSaberId: f.comisionSaberId,
         identificadorEstable: f.identificadorEstable,
         texto: f.texto,
         nodalMinimo: f.nodalMinimo,
-        estado,
+        prioritario: f.nodalMinimo,
+        // null = sin registro (el formulario lo trata como sin_evaluar).
+        estado: vigente?.estado ?? null,
         ultimaFecha: vigente?.ultimaFecha ?? null,
         ultimoDocenteId: vigente?.ultimoDocenteId ?? null,
-      });
+      };
+    };
+
+    const { bloques } = agruparCatalogoPorTemas(
+      filasCatalogo,
+      (f: FilaCatalogoTema) =>
+        saberDe({
+          saberId: f.saberId as number,
+          comisionSaberId: f.comisionSaberId as number,
+          identificadorEstable: f.identificadorEstable as string,
+          texto: f.texto as string,
+          nodalMinimo: f.nodalMinimo as boolean,
+        }),
+    );
+    const sinTema = sinTemaFilas.map(saberDe);
+
+    // Resumen (S1 de R2.1.1): una fila por comision_saber = UN conteo por
+    // saber DISTINCTO, sin importar cuántos temas lo vinculan.
+    const nodalPorComisionSaber = new Map<number, boolean>();
+    for (const f of filasCatalogo) {
+      if (f.comisionSaberId !== null) {
+        nodalPorComisionSaber.set(f.comisionSaberId, f.nodalMinimo ?? false);
+      }
+    }
+    for (const f of sinTemaFilas) {
+      nodalPorComisionSaber.set(f.comisionSaberId, f.nodalMinimo);
+    }
+
+    let apropiados = 0;
+    let adeudados = 0;
+    let nodalesAdeudados = 0;
+    for (const f of filas) {
+      if (f.estado === 'apropiado') {
+        apropiados++;
+      } else {
+        // S4: pendiente, sin_evaluar y sin registro cuentan como adeudados.
+        adeudados++;
+        if (nodalPorComisionSaber.get(f.comisionSaberId) === true) {
+          nodalesAdeudados++;
+        }
+      }
     }
 
     return {
       comisionId,
       matriculaId,
-      bloques: [...bloques.values()],
-      resumen: { apropiados, adeudados, nodalesAdeudados },
+      bloques,
+      sinTema,
+      resumen: {
+        apropiados,
+        adeudados,
+        nodalesAdeudados,
+        prioritariosAdeudados: nodalesAdeudados,
+      },
     };
   }
 
@@ -353,6 +370,8 @@ export interface SaberTrayectoria {
   identificadorEstable: string;
   texto: string;
   nodalMinimo: boolean;
+  /** Alias de nodalMinimo (S3: «saber prioritario (antes nodal mínimo)»). */
+  prioritario: boolean;
   /** null = sin registro (el formulario lo trata como sin_evaluar). */
   estado: EstadoSeguimiento | null;
   ultimaFecha: Date | null;
@@ -373,9 +392,26 @@ export interface Trayectoria {
       nombre: string;
       letraJerarquia: string | null;
       orden: number;
-      saberes: SaberTrayectoria[];
+      temas: Array<{
+        id: number;
+        nombre: string;
+        numeroJerarquia: number | null;
+        orden: number;
+        /** El saber aparece bajo cada tema vinculado con su ÚNICO estado
+         * de seguimiento (S1 de R2.1.1, L2). */
+        saberes: SaberTrayectoria[];
+      }>;
     }>;
   }>;
-  /** S4: adeudados = pendiente + sin_evaluar (+ sin registro). */
-  resumen: { apropiados: number; adeudados: number; nodalesAdeudados: number };
+  /** Saberes del catálogo sin vínculo a ningún tema (S1 de R2.1.1). */
+  sinTema: SaberTrayectoria[];
+  /** S4: adeudados = pendiente + sin_evaluar (+ sin registro), contados
+   * por saber DISTINTO (no por tema). prioritariosAdeudados es alias de
+   * nodalesAdeudados (S3). */
+  resumen: {
+    apropiados: number;
+    adeudados: number;
+    nodalesAdeudados: number;
+    prioritariosAdeudados: number;
+  };
 }

@@ -7,7 +7,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, notExists, sql } from 'drizzle-orm';
 import { DB } from '../../db/db.module';
 import type { Database } from '../../db/client';
 import {
@@ -18,6 +18,7 @@ import {
   propuestaSaber,
   saber,
   tema,
+  temaSaber,
   unidad,
   usuario as usuarioTabla,
 } from '../../db/schema';
@@ -30,6 +31,7 @@ import type {
   ActualizarSaber,
   CrearPropuesta,
   CrearSaber,
+  CrearSaberDeUnidad,
   ResolverPropuesta,
 } from './saberes.dto';
 
@@ -38,13 +40,16 @@ type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Cliente = Database | Tx;
 
 /**
- * T1 (S1, S7; L1/L2): catálogo de saberes. El saber cuelga de la UNIDAD
- * (decisión del usuario, desvía del DER v9 §5): lo crea/edita/borra el
- * DOCENTE dueño del programa (exigirDuenoPrograma vía unidad → programa,
+ * T1 (S1, S7; L1/L2 + flujo-docente R2.1.1): catálogo de saberes. El saber
+ * pertenece al PROGRAMA anual (programa_anual_id, ancla de propiedad) y se
+ * vincula a uno o más TEMAS vía tema_saber (S1 de R2.1.1, decisión L2:
+ * multi-vínculo con UN único seguimiento por (matrícula, comision_saber));
+ * saber.unidad_id queda como columna legacy NULLABLE (migración 0004).
+ * Lo crea/edita/borra el DOCENTE dueño del programa (exigirDuenoPrograma,
  * 403 'no dictás esta materia en este año/ciclo') o ADMIN. El
  * identificador estable se genera en el servicio y NUNCA cambia (DER §5,
- * invariante 10); programa_anual_id se deriva del programa de la unidad.
- * Tema_saber queda intacta y sin uso (S7: re-vínculo futuro).
+ * invariante 10). S3 (L2): «nodal mínimo» se renombra «saber prioritario»
+ * en terminología (alias prioritario en las respuestas; columna intacta).
  *
  * Identificador estable — esquema: secuencia institucional 'S' + 4 dígitos
  * con ceros (S0001, S0002, …) = max(sufijo numérico existente) + 1. La
@@ -71,103 +76,220 @@ export class SaberesService {
   }
 
   /**
-   * S1 (L1): alta de saber en la unidad. El docente dueño del programa de la
-   * unidad (o ADMIN); programa_anual_id se DERIVA del programa de la unidad
-   * (todo input de cliente se ignora); revision_actual nace en 1. La unidad
-   * pertenece por construcción al programa resuelto (unidad →
-   * programa_bloque → programa_anual).
+   * S1 (flujo-docente R2.1.1 L2): alta de saber a NIVEL PROGRAMA. El docente
+   * dueño del programa (o ADMIN); el saber pertenece al programa anual
+   * (ancla de propiedad, unidad_id null — columna legacy) y se vincula
+   * opcionalmente a uno o más temas del MISMO programa vía tema_saber (422
+   * listando ofensores). revision_actual nace en 1; el identificador
+   * estable (S000x global) lo genera el servicio y no cambia.
    */
   async crearSaber(
     usuario: UsuarioAutenticado,
-    unidadId: number,
+    programaId: number,
     data: CrearSaber,
-  ): Promise<typeof saber.$inferSelect> {
-    const prog = await this.programa.programaDeUnidad(unidadId);
+  ): Promise<SaberVista> {
+    const prog = await this.programa.programaO404(programaId);
     await this.programa.exigirDuenoPrograma(usuario, prog);
-    const identificador = await this.siguienteIdentificador(this.db);
+    const temaIds = [...new Set(data.temaIds ?? [])];
+    if (temaIds.length > 0) {
+      await this.exigirTemasDePrograma(temaIds, prog.id);
+    }
+
     try {
-      const [nuevo] = await this.db
-        .insert(saber)
-        .values({
-          programaAnualId: prog.id,
-          unidadId,
-          identificadorEstable: identificador,
-          texto: data.texto,
-          nodalMinimo: data.nodalMinimo ?? false,
-        })
-        .returning();
-      // returning() de un INSERT simple siempre trae una fila.
-      return nuevo as typeof saber.$inferSelect;
+      return await this.db.transaction(async (tx) => {
+        const identificador = await this.siguienteIdentificador(tx);
+        const [nuevo] = await tx
+          .insert(saber)
+          .values({
+            programaAnualId: prog.id,
+            identificadorEstable: identificador,
+            texto: data.texto,
+            nodalMinimo: data.nodalMinimo ?? false,
+          })
+          .returning();
+        // returning() de un INSERT simple siempre trae una fila.
+        const fila = nuevo as typeof saber.$inferSelect;
+        const temas = await this.vincularTemas(tx, fila.id, temaIds);
+        return this.aSaberVista(fila, temas);
+      });
     } catch (error) {
       traducirErrorPg(error);
     }
   }
 
   /**
-   * S1: saberes del programa anual, lista plana con la unidad de cada uno
-   * (lectura para cualquier usuario autenticado). Orden natural:
-   * bloque → unidad → saber.
+   * DEPRECADO (S1 de R2.1.1): alias de compatibilidad del alta por unidad
+   * (POST /unidades/:id/saberes, consumido por la web actual de
+   * Configuración de materias hasta Registros v2). El saber se crea a nivel
+   * programa (unidad_id null) y se vincula a TODOS los temas de esa unidad —
+   * misma traducción unidad→temas que el backfill de la migración 0004.
    */
-  async listarSaberesDePrograma(programaId: number): Promise<SaberConUnidad[]> {
-    await this.programa.programaO404(programaId);
-    const filas = await this.db
-      .select({
-        id: saber.id,
-        identificadorEstable: saber.identificadorEstable,
-        texto: saber.texto,
-        nodalMinimo: saber.nodalMinimo,
-        revisionActual: saber.revisionActual,
-        unidadId: unidad.id,
-        unidadNombre: unidad.nombre,
-      })
-      .from(saber)
-      .innerJoin(unidad, eq(saber.unidadId, unidad.id))
-      .innerJoin(programaBloque, eq(unidad.programaBloqueId, programaBloque.id))
-      .where(eq(saber.programaAnualId, programaId))
-      .orderBy(asc(programaBloque.orden), asc(programaBloque.id), asc(unidad.orden), asc(unidad.id), asc(saber.id));
-    return filas.map((f) => ({
-      id: f.id,
-      identificadorEstable: f.identificadorEstable,
-      texto: f.texto,
-      nodalMinimo: f.nodalMinimo,
-      revisionActual: f.revisionActual,
-      unidad: { id: f.unidadId, nombre: f.unidadNombre },
-    }));
+  async crearSaberDeUnidad(
+    usuario: UsuarioAutenticado,
+    unidadId: number,
+    data: CrearSaberDeUnidad,
+  ): Promise<SaberVista> {
+    const prog = await this.programa.programaDeUnidad(unidadId);
+    await this.programa.exigirDuenoPrograma(usuario, prog);
+    const temaIds = await this.idsTemasDeUnidad(unidadId);
+
+    try {
+      return await this.db.transaction(async (tx) => {
+        const identificador = await this.siguienteIdentificador(tx);
+        const [nuevo] = await tx
+          .insert(saber)
+          .values({
+            programaAnualId: prog.id,
+            identificadorEstable: identificador,
+            texto: data.texto,
+            nodalMinimo: data.nodalMinimo ?? false,
+          })
+          .returning();
+        // returning() de un INSERT simple siempre trae una fila.
+        const fila = nuevo as typeof saber.$inferSelect;
+        const temas = await this.vincularTemas(tx, fila.id, temaIds);
+        return this.aSaberVista(fila, temas);
+      });
+    } catch (error) {
+      traducirErrorPg(error);
+    }
   }
 
   /**
-   * S7 (L2, DER §5): edición flexible del saber — texto, marca nodal y
-   * unidad destino (dentro del MISMO programa anual; 422 en caso
-   * contrario). El identificador estable no se toca (invariante 10). Cambiar
-   * el texto incrementa revision_actual (+1): número de revisión como rastro
-   * mínimo; una tabla de historial completa queda para una feature posterior
-   * (nota del DER §5).
+   * S1: saberes del programa anual con sus temas (lectura para cualquier
+   * usuario autenticado). El vínculo es multi-tema (tema_saber); un saber
+   * sin vínculos devuelve temas: []. Orden natural por la primera posición
+   * del saber en el árbol (bloque → unidad → tema) y a la par por id.
+   */
+  async listarSaberesDePrograma(programaId: number): Promise<SaberListado[]> {
+    await this.programa.programaO404(programaId);
+    const saberesFilas = await this.db
+      .select()
+      .from(saber)
+      .where(eq(saber.programaAnualId, programaId))
+      .orderBy(asc(saber.id));
+    if (saberesFilas.length === 0) {
+      return [];
+    }
+
+    const vinculos = await this.db
+      .select({
+        saberId: temaSaber.saberId,
+        programaBloqueId: programaBloque.id,
+        bloqueOrden: programaBloque.orden,
+        unidadId: unidad.id,
+        unidadOrden: unidad.orden,
+        temaId: tema.id,
+        temaOrden: tema.orden,
+        temaNombre: tema.nombre,
+      })
+      .from(temaSaber)
+      .innerJoin(tema, eq(temaSaber.temaId, tema.id))
+      .innerJoin(unidad, eq(tema.unidadId, unidad.id))
+      .innerJoin(programaBloque, eq(unidad.programaBloqueId, programaBloque.id))
+      .where(
+        and(
+          inArray(
+            temaSaber.saberId,
+            saberesFilas.map((s) => s.id),
+          ),
+          eq(programaBloque.programaAnualId, programaId),
+        ),
+      )
+      .orderBy(
+        asc(programaBloque.orden),
+        asc(programaBloque.id),
+        asc(unidad.orden),
+        asc(unidad.id),
+        asc(tema.orden),
+        asc(tema.id),
+      );
+
+    const temasPorSaber = new Map<number, TemaRef[]>();
+    const posicionPorSaber = new Map<number, number[]>();
+    for (const v of vinculos) {
+      const lista = temasPorSaber.get(v.saberId) ?? [];
+      lista.push({ id: v.temaId, nombre: v.temaNombre });
+      temasPorSaber.set(v.saberId, lista);
+      const clave = [v.bloqueOrden, v.programaBloqueId, v.unidadOrden, v.unidadId, v.temaOrden, v.temaId];
+      const previa = posicionPorSaber.get(v.saberId);
+      if (previa === undefined || comparaClaves(clave, previa) < 0) {
+        posicionPorSaber.set(v.saberId, clave);
+      }
+    }
+
+    return [...saberesFilas]
+      .sort((a, b) => {
+        const pa = posicionPorSaber.get(a.id);
+        const pb = posicionPorSaber.get(b.id);
+        if (pa === undefined && pb === undefined) return a.id - b.id;
+        if (pa === undefined) return 1;
+        if (pb === undefined) return -1;
+        const c = comparaClaves(pa, pb);
+        return c !== 0 ? c : a.id - b.id;
+      })
+      .map((s) => ({
+        id: s.id,
+        identificadorEstable: s.identificadorEstable,
+        texto: s.texto,
+        nodalMinimo: s.nodalMinimo,
+        prioritario: s.nodalMinimo,
+        revisionActual: s.revisionActual,
+        temas: temasPorSaber.get(s.id) ?? [],
+      }));
+  }
+
+  /**
+   * S7 (L2) + S1 (R2.1.1): edición del saber — texto, marca de prioritario
+   * (nodalMinimo) y temaIds, que REEMPLAZA los vínculos tema_saber por
+   * completo (misma semántica que los tags de saberes de las columnas; 422
+   * si algún tema es de otro programa). El identificador estable no se
+   * toca (invariante 10). Cambiar el texto incrementa revision_actual (+1):
+   * número de revisión como rastro mínimo; una tabla de historial completa
+   * queda para una feature posterior (nota del DER §5).
    */
   async actualizarSaber(
     usuario: UsuarioAutenticado,
     id: number,
     data: ActualizarSaber,
-  ): Promise<typeof saber.$inferSelect> {
+  ): Promise<SaberVista> {
     const actual = await this.saberes.detalle(id);
     const prog = await this.programa.programaO404(actual.programaAnualId);
     await this.programa.exigirDuenoPrograma(usuario, prog);
 
-    if (data.unidadId !== undefined) {
-      await this.exigirUnidadDePrograma(
-        data.unidadId,
-        actual.programaAnualId,
-        `la unidad ${String(data.unidadId)} no pertenece al programa anual del saber`,
-      );
+    const temaIds = data.temaIds === undefined ? undefined : [...new Set(data.temaIds)];
+    if (temaIds !== undefined && temaIds.length > 0) {
+      await this.exigirTemasDePrograma(temaIds, actual.programaAnualId);
     }
 
-    const cambios: Partial<typeof saber.$inferInsert> = {};
-    if (data.texto !== undefined) cambios.texto = data.texto;
-    if (data.nodalMinimo !== undefined) cambios.nodalMinimo = data.nodalMinimo;
-    if (data.unidadId !== undefined) cambios.unidadId = data.unidadId;
-    if (data.texto !== undefined && data.texto !== actual.texto) {
-      cambios.revisionActual = actual.revisionActual + 1;
+    try {
+      return await this.db.transaction(async (tx) => {
+        const cambios: Partial<typeof saber.$inferInsert> = {};
+        if (data.texto !== undefined) cambios.texto = data.texto;
+        if (data.nodalMinimo !== undefined) cambios.nodalMinimo = data.nodalMinimo;
+        if (data.texto !== undefined && data.texto !== actual.texto) {
+          cambios.revisionActual = actual.revisionActual + 1;
+        }
+        let fila = actual;
+        if (Object.keys(cambios).length > 0) {
+          const [actualizada] = await tx
+            .update(saber)
+            .set(cambios)
+            .where(eq(saber.id, id))
+            .returning();
+          fila = actualizada as typeof saber.$inferSelect;
+        }
+        if (temaIds !== undefined) {
+          // Reemplazo completo de los vínculos (delete + insert) en la MISMA
+          // transacción que el saber.
+          await tx.delete(temaSaber).where(eq(temaSaber.saberId, id));
+          await this.vincularTemas(tx, id, temaIds);
+        }
+        return this.aSaberVista(fila, await this.temasDeSaber(tx, id));
+      });
+    } catch (error) {
+      traducirErrorPg(error);
     }
-    return this.saberes.actualizar(id, cambios);
   }
 
   /**
@@ -183,12 +305,15 @@ export class SaberesService {
   }
 
   /**
-   * T1: catálogo de saberes de la comisión — «el catálogo de saberes de la
-   * comisión» que consumirán la matriz (evaluaciones) y el seguimiento.
-   * Lectura para el docente de la comisión o Preceptoría (ADR 0008:
-   * consulta habilitada, mismo criterio que el resto de la comisión). Garantiza la
-   * provisión de comision_saber (idempotente) y devuelve bloques →
-   * unidades → saberes con el comisionSaberId.
+   * T1 (S1 de R2.1.1): catálogo de saberes de la comisión — «el catálogo de
+   * saberes de la comisión» que consumirán la matriz (evaluaciones) y el
+   * seguimiento. Lectura para el docente de la comisión o Preceptoría (ADR
+   * 0008: consulta habilitada, mismo criterio que el resto de la comisión).
+   * Garantiza la provisión de comision_saber (idempotente, UNA fila por
+   * saber del programa — sin duplicar por tema) y devuelve el árbol
+   * programa → bloques → unidades → temas → saberes con el
+   * comisionSaberId; los saberes SIN vínculo a temas van en la lista plana
+   * `sinTema` (ya no cuelgan de una unidad, S1).
    */
   async catalogoDeComision(
     usuario: UsuarioAutenticado,
@@ -198,11 +323,18 @@ export class SaberesService {
     await this.curso.exigirLecturaComision(usuario, comisionId);
     const programaId = await this.asegurarComisionSaber(this.db, comisionId);
     if (programaId === null) {
-      return { comisionId, programa: null, bloques: [] };
+      return { comisionId, programa: null, bloques: [], sinTema: [] };
     }
 
     const filas = await this.filasCatalogo(this.db, comisionId);
-    return agruparCatalogo(comisionId, programaId, filas);
+    const sinTema = await this.saberesSinTema(this.db, comisionId);
+    const { bloques } = agruparCatalogoPorTemas(filas, (f) => filaSaberCatalogo(f as FilaSaberCatalogo));
+    return {
+      comisionId,
+      programa: { id: programaId },
+      bloques,
+      sinTema: sinTema.map(filaSaberCatalogo),
+    };
   }
 
   /**
@@ -241,8 +373,20 @@ export class SaberesService {
     return prog.id;
   }
 
-  /** Filas del catálogo de la comisión: bloque → unidad → saber (+ estado). */
-  async filasCatalogo(cliente: Cliente, comisionId: number): Promise<FilaCatalogo[]> {
+  /**
+   * Filas del catálogo de la comisión (S1 de R2.1.1): una por (bloque,
+   * unidad, tema) más una por vínculo tema_saber — saber/comisionSaberId
+   * null en los temas sin saberes. El árbol se arma con
+   * agruparCatalogoPorTemas; un saber vinculado a varios temas aparece una
+   * vez POR TEMA (el seguimiento sigue siendo único por (matrícula,
+   * comision_saber), L2). Público: seguimiento.service lo reutiliza para la
+   * vista de trayectoria.
+   */
+  async filasCatalogo(cliente: Cliente, comisionId: number): Promise<FilaCatalogoTema[]> {
+    const prog = await this.programaAnualDeComision(comisionId);
+    if (prog === null) {
+      return [];
+    }
     return cliente
       .select({
         programaBloqueId: programaBloque.id,
@@ -254,26 +398,65 @@ export class SaberesService {
         unidadNombre: unidad.nombre,
         letraJerarquia: unidad.letraJerarquia,
         unidadOrden: unidad.orden,
+        temaId: tema.id,
+        temaNombre: tema.nombre,
+        temaNumeroJerarquia: tema.numeroJerarquia,
+        temaOrden: tema.orden,
         saberId: saber.id,
+        comisionSaberId: comisionSaber.id,
         identificadorEstable: saber.identificadorEstable,
         texto: saber.texto,
         nodalMinimo: saber.nodalMinimo,
         revisionActual: saber.revisionActual,
-        comisionSaberId: comisionSaber.id,
       })
-      .from(comisionSaber)
-      .innerJoin(saber, eq(comisionSaber.saberId, saber.id))
-      .innerJoin(unidad, eq(saber.unidadId, unidad.id))
-      .innerJoin(programaBloque, eq(unidad.programaBloqueId, programaBloque.id))
+      .from(programaBloque)
       .innerJoin(bloqueContenido, eq(programaBloque.bloqueContenidoId, bloqueContenido.id))
-      .where(eq(comisionSaber.comisionId, comisionId))
+      .innerJoin(unidad, eq(unidad.programaBloqueId, programaBloque.id))
+      .innerJoin(tema, eq(tema.unidadId, unidad.id))
+      .leftJoin(temaSaber, eq(temaSaber.temaId, tema.id))
+      .leftJoin(saber, and(eq(temaSaber.saberId, saber.id), eq(saber.programaAnualId, prog.id)))
+      .leftJoin(
+        comisionSaber,
+        and(eq(comisionSaber.saberId, temaSaber.saberId), eq(comisionSaber.comisionId, comisionId)),
+      )
+      .where(eq(programaBloque.programaAnualId, prog.id))
       .orderBy(
         asc(programaBloque.orden),
         asc(programaBloque.id),
         asc(unidad.orden),
         asc(unidad.id),
+        asc(tema.orden),
+        asc(tema.id),
         asc(saber.id),
       );
+  }
+
+  /**
+   * Saberes del catálogo de la comisión SIN vínculo a ningún tema (S1 de
+   * R2.1.1): van en la lista plana `sinTema` del catálogo y de la
+   * trayectoria. Público: seguimiento.service lo reutiliza.
+   */
+  async saberesSinTema(cliente: Cliente, comisionId: number): Promise<FilaSaberCatalogo[]> {
+    return cliente
+      .select({
+        saberId: saber.id,
+        comisionSaberId: comisionSaber.id,
+        identificadorEstable: saber.identificadorEstable,
+        texto: saber.texto,
+        nodalMinimo: saber.nodalMinimo,
+        revisionActual: saber.revisionActual,
+      })
+      .from(comisionSaber)
+      .innerJoin(saber, eq(comisionSaber.saberId, saber.id))
+      .where(
+        and(
+          eq(comisionSaber.comisionId, comisionId),
+          notExists(
+            cliente.select({ uno: sql`1` }).from(temaSaber).where(eq(temaSaber.saberId, saber.id)),
+          ),
+        ),
+      )
+      .orderBy(asc(saber.id));
   }
 
   /* ── T3 (S6, DER §5 «Proponer saber») ────────────────────────────── */
@@ -435,8 +618,11 @@ export class SaberesService {
       return resuelta as typeof propuestaSaber.$inferSelect;
     }
 
-    // accion 'crear': alta del saber nuevo con el texto de la propuesta,
-    // en la unidad destino elegida por quien resuelve (mismo programa).
+    // accion 'crear': alta del saber nuevo a NIVEL PROGRAMA (S1 de R2.1.1)
+    // con el texto de la propuesta; la unidad destino elegida por quien
+    // resuelve (mismo programa) aporta sus TEMAS: el saber se vincula a
+    // todos (misma traducción unidad→temas que la migración 0004, unidad_id
+    // queda null).
     if (data.unidadId === undefined) {
       throw new BadRequestException('unidadId es requerido para crear el saber desde la propuesta');
     }
@@ -445,6 +631,7 @@ export class SaberesService {
       prop.programaAnualId,
       `la unidad ${String(data.unidadId)} no pertenece al programa anual de la propuesta`,
     );
+    const temasDeLaUnidad = await this.idsTemasDeUnidad(data.unidadId);
 
     try {
       return await this.db.transaction(async (tx) => {
@@ -453,13 +640,13 @@ export class SaberesService {
           .insert(saber)
           .values({
             programaAnualId: prop.programaAnualId,
-            unidadId: data.unidadId as number,
             identificadorEstable: identificador,
             texto: prop.texto,
           })
           .returning();
         // returning() de un INSERT simple siempre trae una fila.
         const filaSaber = nuevo as typeof saber.$inferSelect;
+        await this.vincularTemas(tx, filaSaber.id, temasDeLaUnidad);
         const [resuelta] = await tx
           .update(propuestaSaber)
           .set({ saberId: filaSaber.id, estadoRevision: 'incorporada', updatedAt: new Date() })
@@ -530,10 +717,103 @@ export class SaberesService {
       throw new UnprocessableEntityException(mensaje);
     }
   }
+
+  /**
+   * Temas del programa anual indicado (S1 de R2.1.1): valida que TODOS los
+   * ids pertenezcan al programa y responde 422 listando los ofensores.
+   */
+  private async exigirTemasDePrograma(
+    temaIds: number[],
+    programaAnualId: number,
+  ): Promise<void> {
+    const validos = await this.db
+      .select({ id: tema.id })
+      .from(tema)
+      .innerJoin(unidad, eq(tema.unidadId, unidad.id))
+      .innerJoin(programaBloque, eq(unidad.programaBloqueId, programaBloque.id))
+      .where(and(inArray(tema.id, temaIds), eq(programaBloque.programaAnualId, programaAnualId)));
+    const validosIds = new Set(validos.map((v) => v.id));
+    const fuera = temaIds.filter((id) => !validosIds.has(id));
+    if (fuera.length > 0) {
+      throw new UnprocessableEntityException(
+        `los temas ${fuera.join(', ')} no pertenecen al programa anual ${String(programaAnualId)}`,
+      );
+    }
+  }
+
+  /** Ids de todos los temas de la unidad, orden natural (orden, id). */
+  private async idsTemasDeUnidad(unidadId: number): Promise<number[]> {
+    const filas = await this.db
+      .select({ id: tema.id })
+      .from(tema)
+      .where(eq(tema.unidadId, unidadId))
+      .orderBy(asc(tema.orden), asc(tema.id));
+    return filas.map((f) => f.id);
+  }
+
+  /**
+   * Inserta los vínculos tema_saber (ya validados contra el programa) y
+   * devuelve los temas con su nombre, en orden natural.
+   */
+  private async vincularTemas(
+    cliente: Cliente,
+    saberId: number,
+    temaIds: number[],
+  ): Promise<TemaRef[]> {
+    if (temaIds.length === 0) {
+      return [];
+    }
+    await cliente
+      .insert(temaSaber)
+      .values(temaIds.map((temaId) => ({ temaId, saberId })));
+    return cliente
+      .select({ id: tema.id, nombre: tema.nombre })
+      .from(tema)
+      .where(inArray(tema.id, temaIds))
+      .orderBy(asc(tema.orden), asc(tema.id));
+  }
+
+  /** Temas vigentes del saber (vínculos tema_saber), orden natural. */
+  private async temasDeSaber(cliente: Cliente, saberId: number): Promise<TemaRef[]> {
+    return cliente
+      .select({ id: tema.id, nombre: tema.nombre })
+      .from(temaSaber)
+      .innerJoin(tema, eq(temaSaber.temaId, tema.id))
+      .where(eq(temaSaber.saberId, saberId))
+      .orderBy(asc(tema.orden), asc(tema.id));
+  }
+
+  /**
+   * Vista del saber en las respuestas de escritura (S1 + S3): el alias
+   * `prioritario` acompaña a nodalMinimo («saber prioritario (antes nodal
+   * mínimo)»); unidadId es la columna legacy (null en los saberes nuevos).
+   */
+  private aSaberVista(fila: typeof saber.$inferSelect, temas: TemaRef[]): SaberVista {
+    return {
+      id: fila.id,
+      identificadorEstable: fila.identificadorEstable,
+      texto: fila.texto,
+      nodalMinimo: fila.nodalMinimo,
+      prioritario: fila.nodalMinimo,
+      revisionActual: fila.revisionActual,
+      unidadId: fila.unidadId,
+      temas,
+    };
+  }
 }
 
-/** Fila cruda del catálogo de la comisión (bloque → unidad → saber). */
-export interface FilaCatalogo {
+/** Tema del vínculo tema_saber tal como se expone en la API (S1). */
+export interface TemaRef {
+  id: number;
+  nombre: string;
+}
+
+/**
+ * Fila cruda del catálogo de la comisión (S1 de R2.1.1): una por (bloque,
+ * unidad, tema) + una por vínculo tema_saber; saber/comisionSaberId null en
+ * temas sin saberes.
+ */
+export interface FilaCatalogoTema {
   programaBloqueId: number;
   bloqueOrden: number;
   bloqueCodigo: string;
@@ -543,21 +823,43 @@ export interface FilaCatalogo {
   unidadNombre: string;
   letraJerarquia: string | null;
   unidadOrden: number;
+  temaId: number;
+  temaNombre: string;
+  temaNumeroJerarquia: number | null;
+  temaOrden: number;
+  saberId: number | null;
+  comisionSaberId: number | null;
+  identificadorEstable: string | null;
+  texto: string | null;
+  nodalMinimo: boolean | null;
+  revisionActual: number | null;
+}
+
+/** Saber del catálogo sin vínculo a temas (lista plana `sinTema`). */
+export interface FilaSaberCatalogo {
   saberId: number;
+  comisionSaberId: number;
   identificadorEstable: string;
   texto: string;
   nodalMinimo: boolean;
   revisionActual: number;
-  comisionSaberId: number;
 }
 
-export interface SaberConUnidad {
+/** Saber del listado del programa (GET /programas/:id/saberes, S1). */
+export interface SaberListado {
   id: number;
   identificadorEstable: string;
   texto: string;
   nodalMinimo: boolean;
+  /** Alias de nodalMinimo (S3: «saber prioritario (antes nodal mínimo)»). */
+  prioritario: boolean;
   revisionActual: number;
-  unidad: { id: number; nombre: string };
+  temas: TemaRef[];
+}
+
+/** Respuesta de escritura del saber (POST/PATCH): listado + unidadId legacy. */
+export interface SaberVista extends SaberListado {
+  unidadId: number | null;
 }
 
 /** T3 (S6): propuesta de saber tal como la ve el dueño del programa. */
@@ -574,9 +876,24 @@ export interface PropuestaSaberVista {
   createdAt: Date;
 }
 
-export interface CatalogoComision {
-  comisionId: number;
-  programa: { id: number } | null;
+/** Saber del catálogo de la comisión (S1 de R2.1.1, por tema). */
+export interface SaberCatalogo {
+  id: number;
+  comisionSaberId: number;
+  identificadorEstable: string;
+  texto: string;
+  nodalMinimo: boolean;
+  /** Alias de nodalMinimo (S3: «saber prioritario (antes nodal mínimo)»). */
+  prioritario: boolean;
+  revisionActual: number;
+}
+
+/**
+ * Árbol del catálogo: bloque → unidad → temas → saberes (S1 de R2.1.1).
+ * Genérico en el payload del saber para que el catálogo y la trayectoria
+ * (que agrega estado) compartan el armado.
+ */
+export interface ArbolTemas<TSaber> {
   bloques: Array<{
     /** programa_bloque.id (lo que la clase/evaluación declara). */
     id: number;
@@ -588,26 +905,50 @@ export interface CatalogoComision {
       nombre: string;
       letraJerarquia: string | null;
       orden: number;
-      saberes: Array<{
+      temas: Array<{
         id: number;
-        comisionSaberId: number;
-        identificadorEstable: string;
-        texto: string;
-        nodalMinimo: boolean;
-        revisionActual: number;
+        nombre: string;
+        numeroJerarquia: number | null;
+        orden: number;
+        saberes: TSaber[];
       }>;
     }>;
   }>;
 }
 
-/** Agrupa las filas del catálogo en bloques → unidades → saberes. */
-export function agruparCatalogo(
-  comisionId: number,
-  programaId: number | null,
-  filas: FilaCatalogo[],
-): CatalogoComision {
-  const bloques = new Map<number, CatalogoComision['bloques'][number]>();
-  const unidades = new Map<number, CatalogoComision['bloques'][number]['unidades'][number]>();
+export interface CatalogoComision extends ArbolTemas<SaberCatalogo> {
+  comisionId: number;
+  programa: { id: number } | null;
+  /** Saberes del catálogo sin vínculo a ningún tema (S1). */
+  sinTema: SaberCatalogo[];
+}
+
+/** Fila con saber (del catálogo por temas o de la lista sinTema) → vista. */
+function filaSaberCatalogo(f: FilaSaberCatalogo): SaberCatalogo {
+  return {
+    id: f.saberId,
+    comisionSaberId: f.comisionSaberId,
+    identificadorEstable: f.identificadorEstable,
+    texto: f.texto,
+    nodalMinimo: f.nodalMinimo,
+    prioritario: f.nodalMinimo,
+    revisionActual: f.revisionActual,
+  };
+}
+
+/**
+ * Agrupa las filas del catálogo en bloques → unidades → temas → saberes
+ * (S1 de R2.1.1). Un saber vinculado a varios temas aparece una vez POR
+ * TEMA (único seguimiento por (matrícula, comision_saber), L2); los temas
+ * sin saberes quedan con saberes: [].
+ */
+export function agruparCatalogoPorTemas<TSaber>(
+  filas: FilaCatalogoTema[],
+  saberDe: (f: FilaCatalogoTema) => TSaber,
+): ArbolTemas<TSaber> {
+  const bloques = new Map<number, ArbolTemas<TSaber>['bloques'][number]>();
+  const unidades = new Map<number, ArbolTemas<TSaber>['bloques'][number]['unidades'][number]>();
+  const temas = new Map<number, ArbolTemas<TSaber>['bloques'][number]['unidades'][number]['temas'][number]>();
   for (const f of filas) {
     let bloque = bloques.get(f.programaBloqueId);
     if (bloque === undefined) {
@@ -627,19 +968,41 @@ export function agruparCatalogo(
         nombre: f.unidadNombre,
         letraJerarquia: f.letraJerarquia,
         orden: f.unidadOrden,
-        saberes: [],
+        temas: [],
       };
       unidades.set(f.unidadId, unidadDestino);
       bloque.unidades.push(unidadDestino);
     }
-    unidadDestino.saberes.push({
-      id: f.saberId,
-      comisionSaberId: f.comisionSaberId,
-      identificadorEstable: f.identificadorEstable,
-      texto: f.texto,
-      nodalMinimo: f.nodalMinimo,
-      revisionActual: f.revisionActual,
-    });
+    let tema = temas.get(f.temaId);
+    if (tema === undefined) {
+      tema = {
+        id: f.temaId,
+        nombre: f.temaNombre,
+        numeroJerarquia: f.temaNumeroJerarquia,
+        orden: f.temaOrden,
+        saberes: [],
+      };
+      temas.set(f.temaId, tema);
+      unidadDestino.temas.push(tema);
+    }
+    if (f.saberId !== null && f.comisionSaberId !== null) {
+      const tema = temas.get(f.temaId);
+      if (tema !== undefined) {
+        tema.saberes.push(saberDe(f));
+      }
+    }
   }
-  return { comisionId, programa: programaId === null ? null : { id: programaId }, bloques: [...bloques.values()] };
+  return { bloques: [...bloques.values()] };
+}
+
+/** Compara claves de posición (bloque, unidad, tema) lexicográficamente. */
+function comparaClaves(a: number[], b: number[]): number {
+  for (let i = 0; i < a.length && i < b.length; i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) {
+      return x - y;
+    }
+  }
+  return a.length - b.length;
 }

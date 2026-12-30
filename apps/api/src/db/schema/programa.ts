@@ -140,17 +140,23 @@ export const saber = pgTable(
   'saber',
   {
     id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
+    // Ancla de propiedad del saber (ADR 0011, invariante 11): el saber
+    // pertenece al PROGRAMA anual y se vincula a uno o más temas vía
+    // tema_saber (flujo-docente R2.1.1 S1, L2: multi-vínculo con UN único
+    // seguimiento por (matrícula, comisión_saber)).
     programaAnualId: integer('programa_anual_id')
       .notNull()
       .references(() => programaAnual.id, { onDelete: 'restrict' }),
-    // S1 (L1): el saber cuelga de la UNIDAD (decisión del usuario, desvía del
-    // DER v9 §5 que lo vinculaba vía TEMA_SABER). programa_anual_id se
-    // deriva del programa de la unidad al insertar (columna existente).
-    unidadId: integer('unidad_id')
-      .notNull()
-      .references(() => unidad.id, { onDelete: 'restrict' }),
+    // Columna LEGACY de la decisión anterior (saber por unidad, DER v9 §5
+    // desviado en S1/L1): se conserva NULLABLE para lectura/compatibilidad
+    // de datos históricos pero deja de ser requerida y de usarse en el
+    // alta/edición — el vínculo real con los contenidos pasa por tema_saber.
+    unidadId: integer('unidad_id').references(() => unidad.id, { onDelete: 'restrict' }),
     identificadorEstable: varchar('identificador_estable', { length: 100 }).notNull(),
     texto: text('texto').notNull(),
+    // S3 (L2): «nodal mínimo» se renombra «saber prioritario» en terminología
+    // y UI; la columna física NO se renombra (la API expone nodalMinimo con
+    // alias prioritario en las respuestas).
     nodalMinimo: boolean('nodal_minimo').notNull().default(false),
     revisionActual: integer('revision_actual').notNull().default(1),
     ...timestamps(),

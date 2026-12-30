@@ -21,6 +21,7 @@ import { SeguimientoService } from './seguimiento.service';
 import {
   actualizarSaberSchema,
   crearPropuestaSchema,
+  crearSaberDeUnidadSchema,
   crearSaberSchema,
   registrarSeguimientoSchema,
   resolverPropuestaSchema,
@@ -33,18 +34,23 @@ function usuarioDe(req: RequestConUsuario): UsuarioAutenticado {
 }
 
 /**
- * T1 (S1, S7; L1/L2): catálogo de saberes por unidad (DER §4-§6). La
- * escritura es del DOCENTE dueño del programa (el servicio lo exige vía
- * unidad → programa, 403 'no dictás esta materia en este año/ciclo') o
- * ADMIN — mismo guard de edición que el resto de «Configuración de
- * materias». La lectura del catálogo por programa es para cualquier
- * usuario autenticado (JwtAuthGuard global). zod se parsea en el handler
- * ANTES del servicio; 23505/23503 → 409 problem+json (ADR 0014).
+ * T1 (S1, S7; L1/L2 + flujo-docente R2.1.1): catálogo de saberes por
+ * PROGRAMA. La escritura es del DOCENTE dueño del programa (el servicio lo
+ * exige, 403 'no dictás esta materia en este año/ciclo') o ADMIN — mismo
+ * guard de edición que el resto de «Configuración de materias». La lectura
+ * del catálogo por programa es para cualquier usuario autenticado
+ * (JwtAuthGuard global). zod se parsea en el handler ANTES del servicio;
+ * 23505/23503 → 409 problem+json (ADR 0014).
  */
 
 const EDICION_PROGRAMA = [ROLES.DOCENTE, ROLES.ADMIN] as const;
 
-/** S1 (L1): alta de saber dentro de una unidad del programa. */
+/**
+ * DEPRECADO (S1 de R2.1.1): alta por unidad — POST /unidades/:id/saberes,
+ * consumido por la web actual de Configuración de materias. El saber se
+ * crea a nivel programa y se vincula a todos los temas de la unidad; la
+ * ruta nueva es POST /programas/:id/saberes con temaIds.
+ */
 @ApiTags('Saberes')
 @Controller('unidades/:id/saberes')
 export class SaberesDeUnidadController {
@@ -57,15 +63,33 @@ export class SaberesDeUnidadController {
     @Req() req: RequestConUsuario,
     @Body() body: unknown,
   ) {
-    return this.saberes.crearSaber(usuarioDe(req), id, parsearDto(crearSaberSchema, body));
+    return this.saberes.crearSaberDeUnidad(
+      usuarioDe(req),
+      id,
+      parsearDto(crearSaberDeUnidadSchema, body),
+    );
   }
 }
 
-/** S1: catálogo de saberes del programa anual (lectura autenticada). */
+/**
+ * S1 (R2.1.1): saber a nivel PROGRAMA — alta (opcionalmente vinculada a
+ * temas vía temaIds) y catálogo con los temas de cada saber (lectura
+ * autenticada).
+ */
 @ApiTags('Saberes')
 @Controller('programas/:id/saberes')
 export class SaberesDeProgramaController {
   constructor(private readonly saberes: SaberesService) {}
+
+  @Roles(...EDICION_PROGRAMA)
+  @Post()
+  crear(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.saberes.crearSaber(usuarioDe(req), id, parsearDto(crearSaberSchema, body));
+  }
 
   @Get()
   listar(@Param('id', ParseIntPipe) id: number) {
@@ -74,9 +98,10 @@ export class SaberesDeProgramaController {
 }
 
 /**
- * S7 (L2, DER §5): edición flexible del saber — texto/nodal/unidad destino;
- * el identificador estable nunca cambia y el FK restrict responde 409 «en
- * uso» cuando el saber ya tiene seguimientos.
+ * S7 (L2) + S1 (R2.1.1): edición del saber — texto/nodal(prioritario)/
+ * temaIds (reemplazo completo de los vínculos); el identificador estable
+ * nunca cambia y el FK restrict responde 409 «en uso» cuando el saber ya
+ * tiene seguimientos.
  */
 @ApiTags('Saberes')
 @Controller('saberes')
@@ -102,10 +127,11 @@ export class SaberesController {
 }
 
 /**
- * T1: catálogo de saberes de la comisión (auto-provisión idempotente de
- * comision_saber) — «el catálogo de saberes de la comisión» que consumirán
- * la matriz de evaluaciones y el seguimiento. Acceso en el servicio:
- * docente de la comisión o Preceptoría (ADR 0008), sin @Roles.
+ * T1 (S1 de R2.1.1): catálogo de saberes de la comisión (auto-provisión
+ * idempotente de comision_saber) — árbol bloques → unidades → temas →
+ * saberes + lista sinTema, que consumirán la matriz de evaluaciones y el
+ * seguimiento. Acceso en el servicio: docente de la comisión o Preceptoría
+ * (ADR 0008), sin @Roles.
  */
 @ApiTags('Saberes')
 @Controller('comisiones/:id/saberes')
@@ -203,9 +229,11 @@ export class ComisionSeguimientoController {
 }
 
 /**
- * T2 (S3/S4): vista del formulario de trayectorias por alumno — siempre
- * acumulado, agrupado por bloque → unidad, adeudados = todos los
- * pendientes (S4). Lectura: docente de la comisión o Preceptoría (ADR 0008).
+ * T2 (S3/S4 + S1 de R2.1.1): vista del formulario de trayectorias por
+ * alumno — siempre acumulado, agrupado por bloque → unidad → tema →
+ * saberes (un saber multi-tema aparece en cada tema con su ÚNICO estado de
+ * seguimiento), adeudados = todos los pendientes (S4) contados por saber
+ * DISTINCTO. Lectura: docente de la comisión o Preceptoría (ADR 0008).
  */
 @ApiTags('Seguimiento')
 @Controller('comisiones/:id/trayectoria')
