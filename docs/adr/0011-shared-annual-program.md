@@ -13,7 +13,7 @@ status: draft
 
 # 0011. Programa anual compartido por materia y año
 
-- **Status:** accepted
+- **Status:** accepted — **SUPERADO** por [ADR 0017](0017-programa-por-division-importacion.md) (2026-12-30): el programa vuelve a ser por división, con importación opcional entre divisiones del mismo año. Esta decisión se conserva como historia.
 - **Date:** 2026-12-15
 - **Deciders:** usuario (desviación aprobada por el usuario, segunda ronda de decisiones, 2026-12-15); equipo todavía no constituido
 - **Affects:** módulos `programa` / `saberes`; entidades `PROGRAMA_ANUAL`, `PROGRAMA_BLOQUE`, `PROPUESTA_SABER` y `AVANCE_TEMA`; pantalla **Configuración de materias**

@@ -9,7 +9,8 @@ sources:
   - docs/adr/0009-pilot-minimal-roles.md
   - docs/adr/0010-master-data-entry-crud.md
   - docs/adr/0011-shared-annual-program.md
-verified: e82fcfb
+  - docs/adr/0017-programa-por-division-importacion.md
+verified: bfbd1fe
 status: draft
 ---
 
@@ -146,7 +147,7 @@ erDiagram
 | REGISTRO_NOTA_REVISION | registro_nota_id, valor_anterior, autor, fecha | «Cada corrección conserva una revisión del dato anterior» (DER §4). `> Inferred:` mecanismo tabla de historial — TBD (owner: backend) si se prefiere temporalidad |
 | COLUMNA_SABER | columna_id, comision_saber_id | Vincula la columna con cada saber que evalúa (DER §4) |
 
-### Programa y saberes (modelo compartido por materia y año, ADR 0011)
+### Programa y saberes (programa por división, ADR 0017)
 
 ```mermaid
 erDiagram
@@ -165,15 +166,15 @@ erDiagram
 | Entidad | Campos principales | Notas |
 | --- | --- | --- |
 | BLOQUE_CONTENIDO | ciclo_lectivo_id, ciclo_formativo, cuatrimestre, codigo, nombre | Creados por Preceptoría y roles superiores; varios por cuatrimestre; códigos como CO3, CO4 (DER §5) |
-| PROGRAMA_ANUAL | materia_id, curso_id (año de cursado), ciclo_lectivo_id, version_referencia, confirmado | Modelo compartido por materia + año (ADR 0011, supera la redacción por división de la v8; DER v9 §5). La versión inicial queda como referencia (DER §5). `> Inferred:` cómo se versiona la referencia — TBD (owner: backend) |
-| PROGRAMA_DIVISION | programa_anual_id, division_id | Vínculo del programa compartido con cada división que cursa el año (ADR 0011) |
+| PROGRAMA_ANUAL | materia_id, division_id, curso_id (derivado de la división), ciclo_lectivo_id, version_referencia, confirmado | **Por división** (ADR 0017, supera al ADR 0011 y retoma la redacción del DER §5): único por materia+división+ciclo. Importación opcional desde otra división del mismo año (copia estructura, saberes nuevos S000x). La versión inicial queda como referencia (DER §5). |
+| PROGRAMA_DIVISION | programa_anual_id, division_id | Legado del ADR 0011 — sin uso tras el ADR 0017 (el programa ya es por división) |
 | UNIDAD | programa_bloque_id, nombre, letra_jerarquia (nullable), orden | Letra de jerarquía opcional (DER §6) |
 | TEMA | unidad_id, nombre, numero_jerarquia (nullable), orden | Número de jerarquía opcional (DER §6) |
 | TEMA_SABER | tema_id, saber_id | Un saber puede vincularse a varios temas (DER §5) |
 | SABER | programa_anual_id, identificador_estable (único), texto, nodal_minimo, revision_actual | Nodal mínimo es marca del mismo saber; identificador estable para pantallas e importaciones (DER §5). Cambiar el aprendizaje esperado exige revisión que identifique la definición histórica (DER §5). `> Inferred:` tabla SABER_REVISION para el historial de definiciones — TBD (owner: backend) |
 | CASILLA_UNIDAD_DIVISION | programa_division_id, unidad_id, activa | Casillas por división para activar unidades y temas (DER v9 §5). `> Inferred:` par análogo CASILLA_TEMA_DIVISION (programa_division_id, tema_id, activa) |
 | AVANCE_TEMA | comision_id, tema_id, estado, fecha | Avance por división y comisión (DER v9 §5; diagrama §6) |
-| PROPUESTA_SABER | programa_anual_id, tema_id, texto, autor_id, origen (libro/registros), estado_revision, saber_id (nullable) | Pertenece al programa compartido de la materia y año (DER v9 §5); revisión en Configuración de materias con vínculo al saber definitivo (DER §5) |
+| PROPUESTA_SABER | programa_anual_id, tema_id, texto, autor_id, origen (libro/registros), estado_revision, saber_id (nullable) | Pertenece al programa de la división (ADR 0017); revisión en Configuración de materias con vínculo al saber definitivo (DER §5) |
 | SABER_TRABAJADO | clase_id, descripcion | Registro concreto de lo practicado (DER §6: ejemplo archivos y carpetas) |
 | ORIGEN_SABER | saber_trabajado_id, comision_saber_id | Reúne prácticas como origen de un nodal existente (DER §6) |
 | COMISION_SABER | comision_id, saber_id | Confirma que el saber del programa se aplica a la comisión (DER §6) |
@@ -244,7 +245,7 @@ Lista de verificación que toda migración debe satisfacer (DER §1, §3, §4, �
 | 8 | El bloque de contenidos está habilitado para la comisión y la fecha; la unidad pertenece al bloque; cada tema pertenece a la unidad | DER §3 |
 | 9 | La comisión se identifica por materia + división | DER §2 |
 | 10 | El saber conserva identificador estable único | DER §5 |
-| 11 | Un programa anual existe por (materia, curso/año, ciclo lectivo) y se activa por división | ADR 0011, DER v9 §5 |
+| 11 | Un programa anual existe por (materia, división, ciclo lectivo) — único — con importación opcional entre divisiones del mismo año | ADR 0017 (supera ADR 0011), DER §5 |
 
 ## Cómputo y derivados
 
