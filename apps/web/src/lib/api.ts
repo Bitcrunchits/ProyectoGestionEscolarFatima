@@ -612,6 +612,25 @@ export interface InformeItem {
   publicado: boolean;
 }
 
+/** Versión guardada del informe (GET /informes/:id/versiones, S1/S2/S4). */
+export interface VersionInformeItem {
+  nro: number;
+  /** 'borrador' (generación) | 'edicion' (docente o Preceptoría) | 'envio'. */
+  origen: 'borrador' | 'edicion' | 'envio';
+  autorId: number;
+  autorNombre: string;
+  /** Rol del autor: distingue «Edición» de «Edición Preceptoría» (S1). */
+  autorRol: string;
+  fecha: string;
+  valoracion: string | null;
+  comentarios: string | null;
+}
+
+export interface VersionesInforme {
+  informeId: number;
+  versiones: VersionInformeItem[];
+}
+
 /** Cierre confirmado del registro de Preceptoría (GET /preceptoria/cierres). */
 export interface CierreGrupoItem {
   comisionId: number;
@@ -625,7 +644,11 @@ export interface CierreGrupoItem {
     valoracion: string | null;
     comentarios: string | null;
     fechaCierre: string | null;
+    /** Siempre 'confirmado' (la vista filtra por ese estado, S3). */
+    estado: string;
     docenteId: number;
+    /** Docente de la comisión que pasó el informe (S3: sin exigidos). */
+    docenteNombre: string;
   }>;
   total: number;
 }

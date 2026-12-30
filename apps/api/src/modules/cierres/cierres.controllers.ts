@@ -167,6 +167,14 @@ export class InformesController {
   ) {
     return this.cierres.actualizarInforme(usuarioDe(req), id, parsearDto(informePatchSchema, body));
   }
+
+  /** Historial de versiones del informe (S4): docente de la comisión o
+   * ADMIN — la privacidad de los exigidos (S3) se extiende a la
+   * trazabilidad; el servicio responde 403 al resto. */
+  @Get(':id/versiones')
+  versiones(@Param('id', ParseIntPipe) id: number, @Req() req: RequestConUsuario) {
+    return this.cierres.versionesDeInforme(usuarioDe(req), id);
+  }
 }
 
 /**

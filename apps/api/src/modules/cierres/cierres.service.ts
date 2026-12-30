@@ -23,12 +23,14 @@ import {
   turno,
   informeSaber,
   informeTrayectoria,
+  informeVersion,
   legajo,
   materia,
   matricula,
   saber,
   saberRequeridoCorte,
   seguimientoSaber,
+  usuario as usuarioTabla,
   valorNota,
 } from '../../db/schema';
 import { traducirErrorPg } from '../../common/db-errors';
@@ -161,6 +163,26 @@ export class CierresService {
   /* ── Exigidos por corte (docente, S3/L2) ──────────────────────────── */
 
   /**
+   * Privacidad de los exigidos (L1 de versionado-informes): son seguimiento
+   * privado del DOCENTE de la comisión — Preceptoría y otros docentes no
+   * acceden (los cortes/borradores exponen exigidos con sus estados).
+   */
+  private async exigirDocentePrivado(
+    usuario: UsuarioAutenticado,
+    comisionId: number,
+  ): Promise<void> {
+    if (usuario.rol === ROLES.ADMIN) {
+      return;
+    }
+    if (await this.curso.docenteDeComision(this.db, usuario.id, comisionId)) {
+      return;
+    }
+    throw new ForbiddenException(
+      'los exigidos y el borrador son seguimiento privado del docente de la comisión',
+    );
+  }
+
+  /**
    * Cortes del ciclo de la comisión con sus exigidos resueltos (lectura
    * para el docente de la comisión o Preceptoría, ADR 0008): por cada
    * corte, los saber_requerido_corte que apuntan a comision_saber de ESTA
@@ -172,7 +194,7 @@ export class CierresService {
     comisionId: number,
   ): Promise<CortesComisionVista> {
     const com = await this.curso.comisionO404(comisionId);
-    await this.curso.exigirLecturaComision(usuario, comisionId);
+    await this.exigirDocentePrivado(usuario, comisionId);
     const ctx = await this.curso.contextoComision(comisionId);
 
     const cortes = await this.db
@@ -448,6 +470,19 @@ export class CierresService {
               })),
             );
           }
+
+          // Versionado (S1): cada generación (o regeneración) del borrador
+          // agrega una versión 'borrador' con el docente como autor — la
+          // regeneración tras ediciones NO borra las versiones anteriores,
+          // la trazabilidad conserva el camino completo.
+          await tx.insert(informeVersion).values({
+            informeId,
+            nro: await this.siguienteNroVersion(tx, informeId),
+            origen: 'borrador',
+            autorId: usuario.id,
+            valoracion,
+            comentarios,
+          });
         }
       });
     } catch (error) {
@@ -469,7 +504,7 @@ export class CierresService {
     corteId: number,
   ): Promise<BorradorVista> {
     await this.curso.comisionO404(comisionId);
-    await this.curso.exigirLecturaComision(usuario, comisionId);
+    await this.exigirDocentePrivado(usuario, comisionId);
     const corte = await this.corteDeComisionO422(comisionId, corteId);
 
     const exigidos = (await this.exigidosDeCorte(this.db, [corteId], comisionId)).get(corteId) ?? [];
@@ -607,6 +642,18 @@ export class CierresService {
     try {
       await this.db.transaction(async (tx) => {
         await tx.update(informeTrayectoria).set(cambios).where(eq(informeTrayectoria.id, informeId));
+        // Versionado (S1): cada edición agrega una versión 'edicion' con el
+        // estado NUEVO de la fila (autor = quien edita: docente de la
+        // comisión o Preceptoría corrigiendo — la corrección también
+        // pertenece a la trazabilidad del informe).
+        await tx.insert(informeVersion).values({
+          informeId,
+          nro: await this.siguienteNroVersion(tx, informeId),
+          origen: 'edicion',
+          autorId: usuario.id,
+          valoracion: cambios.valoracion ?? informe.valoracion,
+          comentarios: cambios.comentarios ?? informe.comentarios,
+        });
         if (esPreceptoria) {
           // Auditoría de la edición de Preceptoría (doc §2): quién, cuándo,
           // qué informe y el valor anterior.
@@ -659,6 +706,8 @@ export class CierresService {
       .select({
         id: informeTrayectoria.id,
         estado: informeTrayectoria.estado,
+        valoracion: informeTrayectoria.valoracion,
+        comentarios: informeTrayectoria.comentarios,
         alumnoNombre: alumno.nombre,
         alumnoApellido: alumno.apellido,
       })
@@ -688,12 +737,90 @@ export class CierresService {
           .update(informeTrayectoria)
           .set({ estado: 'confirmado', fechaCierre, docenteId: usuario.id, updatedAt: fechaCierre })
           .where(and(eq(informeTrayectoria.comisionId, comisionId), eq(informeTrayectoria.corteId, corteId)));
+        // Versionado (S2): la versión de envío por fila, con la valoración y
+        // el comentario TAL COMO se enviaron y fecha = fecha_cierre. Solo
+        // las filas que pasaban de la familia borrador (una re-ejecución
+        // idempotente sobre un corte ya confirmado no duplica versiones).
+        const aEnviar = filas.filter((f) => f.estado !== 'confirmado');
+        for (const f of aEnviar) {
+          await tx.insert(informeVersion).values({
+            informeId: f.id,
+            nro: await this.siguienteNroVersion(tx, f.id),
+            origen: 'envio',
+            autorId: usuario.id,
+            fecha: fechaCierre,
+            valoracion: f.valoracion,
+            comentarios: f.comentarios,
+          });
+        }
       });
     } catch (error) {
       traducirErrorPg(error);
     }
 
     return { comisionId, corteId, confirmados: filas.length, fechaCierre };
+  }
+
+  /* ── Historial de versiones (docente de la comisión / ADMIN, S4) ──── */
+
+  /**
+   * La trazabilidad completa del informe (S1/S2): sus versiones ascendentes
+   * por nro con autor (nombre y rol, para distinguir «Edición» de «Edición
+   * Preceptoría» en la web). PRIVADO del docente de la comisión y de ADMIN:
+   * la regla de privacidad de los exigidos (S3) se extiende al historial —
+   * Preceptoría y otros docentes reciben 403, sin bypass de rol.
+   */
+  async versionesDeInforme(
+    usuario: UsuarioAutenticado,
+    informeId: number,
+  ): Promise<VersionesInformeVista> {
+    const [informe] = await this.db
+      .select({ id: informeTrayectoria.id, comisionId: informeTrayectoria.comisionId })
+      .from(informeTrayectoria)
+      .where(eq(informeTrayectoria.id, informeId))
+      .limit(1);
+    if (informe === undefined) {
+      throw new NotFoundException(`informe ${String(informeId)} no encontrado`);
+    }
+    if (
+      usuario.rol !== ROLES.ADMIN &&
+      !(await this.curso.docenteDeComision(this.db, usuario.id, informe.comisionId))
+    ) {
+      throw new ForbiddenException(
+        'el historial de versiones es privado del docente de la comisión: los exigidos y su seguimiento no se comparten',
+      );
+    }
+
+    const versiones = await this.db
+      .select({
+        nro: informeVersion.nro,
+        origen: informeVersion.origen,
+        autorId: informeVersion.autorId,
+        autorNombre: usuarioTabla.nombre,
+        autorApellido: usuarioTabla.apellido,
+        autorRol: usuarioTabla.rol,
+        fecha: informeVersion.fecha,
+        valoracion: informeVersion.valoracion,
+        comentarios: informeVersion.comentarios,
+      })
+      .from(informeVersion)
+      .innerJoin(usuarioTabla, eq(informeVersion.autorId, usuarioTabla.id))
+      .where(eq(informeVersion.informeId, informeId))
+      .orderBy(asc(informeVersion.nro));
+
+    return {
+      informeId,
+      versiones: versiones.map((v) => ({
+        nro: v.nro,
+        origen: v.origen,
+        autorId: v.autorId,
+        autorNombre: `${v.autorNombre} ${v.autorApellido}`,
+        autorRol: v.autorRol,
+        fecha: v.fecha,
+        valoracion: v.valoracion,
+        comentarios: v.comentarios,
+      })),
+    };
   }
 
   /* ── Registro de Preceptoría ──────────────────────────────────────── */
@@ -703,6 +830,9 @@ export class CierresService {
    * ciclo con informes confirmados, las filas con valoración y comentario —
    * el «registro de Preceptoría» del que saldrán los boletines (la
    * publicación del boletín es un paso posterior, fuera de esta feature).
+   * S3 (privacidad de los exigidos): esta vista NO expone los saberes
+   * exigidos ni sus estados (informe_saber es snapshot privado del docente) —
+   * solo alumno, valoración, comentario, fecha y docente de la comisión.
    * cicloLectivoId opcional: por defecto, el ciclo activo.
    */
   async cierresPreceptoria(
@@ -747,15 +877,19 @@ export class CierresService {
               corteNumero: corteInforme.numero,
               corteTipo: corteInforme.tipo,
               matriculaId: informeTrayectoria.matriculaId,
+              estado: informeTrayectoria.estado,
               valoracion: informeTrayectoria.valoracion,
               comentarios: informeTrayectoria.comentarios,
               fechaCierre: informeTrayectoria.fechaCierre,
               docenteId: informeTrayectoria.docenteId,
+              docenteNombre: usuarioTabla.nombre,
+              docenteApellido: usuarioTabla.apellido,
               alumnoNombre: alumno.nombre,
               alumnoApellido: alumno.apellido,
             })
             .from(informeTrayectoria)
             .innerJoin(corteInforme, eq(informeTrayectoria.corteId, corteInforme.id))
+            .innerJoin(usuarioTabla, eq(informeTrayectoria.docenteId, usuarioTabla.id))
             .innerJoin(matricula, eq(informeTrayectoria.matriculaId, matricula.id))
             .innerJoin(legajo, eq(matricula.legajoId, legajo.id))
             .innerJoin(alumno, eq(legajo.alumnoId, alumno.id))
@@ -791,7 +925,9 @@ export class CierresService {
         valoracion: i.valoracion,
         comentarios: i.comentarios,
         fechaCierre: i.fechaCierre,
+        estado: i.estado,
         docenteId: i.docenteId,
+        docenteNombre: `${i.docenteNombre} ${i.docenteApellido}`,
       });
       grupo.total++;
     }
@@ -850,6 +986,16 @@ export class CierresService {
       );
     }
     return corte;
+  }
+
+  /** Nro siguiente de versión del informe: máx. existente + 1, leído DENTRO
+   * de la transacción que inserta (S1: nro secuencial por informe 1..n). */
+  private async siguienteNroVersion(cliente: Cliente, informeId: number): Promise<number> {
+    const [fila] = await cliente
+      .select({ maximo: sql<number | null>`max(${informeVersion.nro})` })
+      .from(informeVersion)
+      .where(eq(informeVersion.informeId, informeId));
+    return (fila?.maximo ?? 0) + 1;
   }
 
   /** ¿El corte ya tiene exigidos o informes? (borrado/cambio de tipo → 409). */
@@ -1023,6 +1169,27 @@ export interface BorradorVista {
 
 export type InformeVista = typeof informeTrayectoria.$inferSelect;
 
+/** Versión guardada del informe (S1/S2): nro secuencial por informe,
+ * origen 'borrador' (generación) | 'edicion' (docente o corrección de
+ * Preceptoría) | 'envio' (pasar a Preceptoría, fecha = fecha_cierre). */
+export interface VersionInformeVista {
+  nro: number;
+  origen: string;
+  autorId: number;
+  autorNombre: string;
+  /** Rol del autor (DOCENTE / PRECEPTORIA / ADMIN): la web lo usa para
+   * etiquetar la edición de Preceptoría distinta de la del docente. */
+  autorRol: string;
+  fecha: Date;
+  valoracion: string | null;
+  comentarios: string | null;
+}
+
+export interface VersionesInformeVista {
+  informeId: number;
+  versiones: VersionInformeVista[];
+}
+
 export interface CierreGrupo {
   comisionId: number;
   comision: { id: number; materia: string; division: string };
@@ -1035,7 +1202,11 @@ export interface CierreGrupo {
     valoracion: string | null;
     comentarios: string | null;
     fechaCierre: Date | null;
+    /** Siempre 'confirmado' (la vista filtra por ese estado, S3). */
+    estado: string;
     docenteId: number;
+    /** Docente de la comisión que pasó el informe (S3: sin exigidos). */
+    docenteNombre: string;
   }>;
   total: number;
 }

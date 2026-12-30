@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  index,
   integer,
   numeric,
   pgTable,
@@ -98,6 +99,40 @@ export const informeSaber = pgTable(
     ...timestamps(),
   },
   (t) => [unique('informe_saber_informe_seguimiento_uq').on(t.informeId, t.seguimientoId)],
+);
+
+// INFORME_VERSION: trazabilidad del informe (versionado-informes S1/S2):
+// cada generación de borrador, cada edición (docente o corrección de
+// Preceptoría) y el envío a Preceptoría guardan una versión con autor y
+// fecha. nro es secuencial POR informe (1..n, lo calcula el servicio dentro
+// de la misma transacción); origen queda como varchar con check — es un
+// catálogo cerrado del dominio, no un enum TBD (convención common.ts).
+export const informeVersion = pgTable(
+  'informe_version',
+  {
+    id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
+    informeId: integer('informe_id')
+      .notNull()
+      .references(() => informeTrayectoria.id, { onDelete: 'restrict' }),
+    nro: integer('nro').notNull(),
+    origen: varchar('origen', { length: 20 }).notNull(),
+    autorId: integer('autor_id')
+      .notNull()
+      .references(() => usuario.id, { onDelete: 'restrict' }),
+    fecha: timestamp('fecha', { withTimezone: true }).notNull().defaultNow(),
+    valoracion: varchar('valoracion', { length: 20 }),
+    comentarios: text('comentarios'),
+    ...timestamps(),
+  },
+  (t) => [
+    unique('informe_version_informe_nro_uq').on(t.informeId, t.nro),
+    index('informe_version_informe_idx').on(t.informeId),
+    check(
+      'informe_version_origen_check',
+      sql`${t.origen} in ('borrador', 'edicion', 'envio')`,
+    ),
+    check('informe_version_nro_check', sql`${t.nro} > 0`),
+  ],
 );
 
 export const resumenAsistenciaDocente = pgTable(

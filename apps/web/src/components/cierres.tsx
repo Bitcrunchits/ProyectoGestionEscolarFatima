@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import { ROLES } from '@fatima/shared';
 import {
   apiFetch,
   leerDetalleProblema,
@@ -8,12 +9,14 @@ import {
   type CorteComisionItem,
   type FilaBorrador,
   type ValorNotaItem,
+  type VersionInformeItem,
 } from '../lib/api';
 import {
   useBorradorCorte,
   useCatalogoSaberesComision,
   useCortesComision,
   useValoresNota,
+  useVersionesInforme,
 } from '../lib/consultas';
 
 /**
@@ -119,6 +122,66 @@ function opcionesValoracion(
   return [...notas, ...fijas];
 }
 
+/** Origen visible de una versión (S1): la edición de Preceptoría se
+ * etiqueta distinta usando el rol del autor. */
+function etiquetaOrigen(v: VersionInformeItem): string {
+  switch (v.origen) {
+    case 'borrador':
+      return 'Generado';
+    case 'envio':
+      return 'Enviado';
+    default:
+      return v.autorRol === ROLES.DOCENTE ? 'Edición' : 'Edición Preceptoría';
+  }
+}
+
+/** Historial expandible de una fila del borrador (S5): lista compacta de
+ * las versiones guardadas del informe (n.º, origen, fecha, autor,
+ * valoración, comentario). */
+function HistorialFila({ informeId }: { informeId: number }) {
+  const versiones = useVersionesInforme(informeId);
+  if (versiones.isPending) {
+    return <p style={{ margin: '0.25rem 0', color: '#777' }}>Cargando historial…</p>;
+  }
+  if (versiones.isError) {
+    return (
+      <p role="alert" style={{ margin: '0.25rem 0', color: '#b00020' }}>
+        {versiones.error.message}
+      </p>
+    );
+  }
+  const vs = versiones.data?.versiones ?? [];
+  if (vs.length === 0) {
+    return <p style={{ margin: '0.25rem 0', color: '#777' }}>Sin versiones guardadas.</p>;
+  }
+  return (
+    <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: '0.9em' }}>
+      <thead>
+        <tr>
+          <th style={th}>N.º</th>
+          <th style={th}>Origen</th>
+          <th style={th}>Fecha</th>
+          <th style={th}>Autor</th>
+          <th style={th}>Valoración</th>
+          <th style={th}>Comentario</th>
+        </tr>
+      </thead>
+      <tbody>
+        {vs.map((v) => (
+          <tr key={v.nro}>
+            <td style={td}>{String(v.nro)}</td>
+            <td style={td}>{etiquetaOrigen(v)}</td>
+            <td style={td}>{v.fecha.slice(0, 16).replace('T', ' ')}</td>
+            <td style={td}>{v.autorNombre}</td>
+            <td style={td}>{v.valoracion ?? '—'}</td>
+            <td style={td}>{v.comentarios ?? '—'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export function SeccionCierres({ comisionId }: { comisionId: number }) {
   const queryClient = useQueryClient();
   const cortes = useCortesComision(comisionId);
@@ -139,6 +202,7 @@ export function SeccionCierres({ comisionId }: { comisionId: number }) {
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [comentariosDraft, setComentariosDraft] = useState<Record<number, string>>({});
+  const [historialAbierto, setHistorialAbierto] = useState<number | null>(null);
 
   const seleccionDe = (corte: CorteComisionItem): number[] =>
     seleccion[corte.id] ?? corte.exigidos.map((e) => e.comisionSaberId);
@@ -220,6 +284,8 @@ export function SeccionCierres({ comisionId }: { comisionId: number }) {
       queryClient.invalidateQueries({
         queryKey: ['comisiones', String(comisionId), 'cortes', String(corteElegido?.id ?? 0), 'borrador'],
       });
+      // La edición guardó una versión nueva: refresca el historial (S1).
+      queryClient.invalidateQueries({ queryKey: ['informes'] });
     },
     onError: (err: Error) => {
       setError(err.message);
@@ -244,6 +310,8 @@ export function SeccionCierres({ comisionId }: { comisionId: number }) {
       queryClient.invalidateQueries({
         queryKey: ['comisiones', String(comisionId), 'cortes', String(corteElegido?.id ?? 0), 'borrador'],
       });
+      // El envío guardó la versión 'envio' por fila: refresca historiales.
+      queryClient.invalidateQueries({ queryKey: ['informes'] });
     },
     onError: (err: Error) => {
       setError(err.message);
@@ -450,13 +518,16 @@ export function SeccionCierres({ comisionId }: { comisionId: number }) {
                       <th style={th}>Valoración</th>
                       <th style={th}>Comentario</th>
                       <th style={th}>Exigidos</th>
+                      <th style={th}>Historial</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filas.map((f) => {
                       const confirmado = f.estado === 'confirmado';
+                      const historial = historialAbierto === f.informeId;
                       return (
-                        <tr key={f.informeId}>
+                        <Fragment key={f.informeId}>
+                        <tr>
                           <td style={td}>
                             {f.alumno.apellido}, {f.alumno.nombre}
                             {f.porRevisar && (
@@ -557,7 +628,24 @@ export function SeccionCierres({ comisionId }: { comisionId: number }) {
                               );
                             })}
                           </td>
+                          <td style={td}>
+                            <button
+                              type="button"
+                              onClick={() => setHistorialAbierto(historial ? null : f.informeId)}
+                              title="Versiones guardadas del informe (generación, ediciones y envío)"
+                            >
+                              {historial ? '▾' : '▸'} Historial
+                            </button>
+                          </td>
                         </tr>
+                        {historial && (
+                          <tr>
+                            <td colSpan={5} style={td}>
+                              <HistorialFila informeId={f.informeId} />
+                            </td>
+                          </tr>
+                        )}
+                        </Fragment>
                       );
                     })}
                   </tbody>

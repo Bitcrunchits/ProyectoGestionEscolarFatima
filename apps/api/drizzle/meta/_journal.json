@@ -50,6 +50,13 @@
       "when": 1798593864382,
       "tag": "0006_lumpy_reavers",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798596657674,
+      "tag": "0007_perfect_millenium_guard",
+      "breakpoints": true
     }
   ]
 }

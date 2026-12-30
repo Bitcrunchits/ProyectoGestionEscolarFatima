@@ -14,9 +14,10 @@ import {
   type Pagina,
   type ProgramaComision,
   type SaberItem,
-  type Trayectoria,
+type Trayectoria,
   type UsuarioSesion,
   type ValorNotaItem,
+  type VersionesInforme,
 } from './api';
 
 /**
@@ -369,6 +370,28 @@ export function useCierresPreceptoria(cicloLectivoId: number | null) {
         throw new Error(await leerDetalleProblema(res));
       }
       return (await res.json()) as CierresPreceptoria;
+    },
+    retry: false,
+  });
+}
+
+/**
+ * S4/S5: historial de versiones de un informe (GET /informes/:id/versiones) —
+ * la trazabilidad (borrador generado, ediciones y envío). Privado del
+ * docente de la comisión/ADMIN; 401 → null, 403 → verbatim en pantalla.
+ */
+export function useVersionesInforme(informeId: number) {
+  return useQuery({
+    queryKey: ['informes', String(informeId), 'versiones'],
+    queryFn: async (): Promise<VersionesInforme | null> => {
+      const res = await apiFetch(`/informes/${String(informeId)}/versiones`);
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as VersionesInforme;
     },
     retry: false,
   });
