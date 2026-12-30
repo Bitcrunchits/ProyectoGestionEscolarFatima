@@ -1,8 +1,18 @@
 import { ROLES } from '@fatima/shared';
 import { hash } from 'bcryptjs';
+import { desc, eq } from 'drizzle-orm';
 import { loadEnv } from '../config/env';
 import { createDatabase } from './client';
-import { area, estadoAsistencia, institucion, materia, usuario, valorNota } from './schema';
+import {
+  area,
+  cicloLectivo,
+  corteInforme,
+  estadoAsistencia,
+  institucion,
+  materia,
+  usuario,
+  valorNota,
+} from './schema';
 
 // ADR 0015: bcryptjs (JS puro) con coste 12.
 const BCRYPT_COST = 12;
@@ -74,6 +84,20 @@ const VALORES_NOTA = [
   { codigo: 'LIB', nombre: 'Libre', equivalenciaNumerica: null, orden: 12 },
 ] as const;
 
+// T4 (S5 de flujo-docente-r211, L2): los CUATRO informes oficiales del año
+// del ciclo ACTIVO («1.5» del doc): 1.er informe cualitativo, cierre del
+// 1.er cuatrimestre, 2.º informe cualitativo y cierre del 2.º cuatrimestre
+// (tipo_informe: conceptual = informe cualitativo, cuatrimestral = cierre
+// con nota). La 5.ª instancia «período complementario» (tipo 'final') NO se
+// siembra: la crea Preceptoría desde la UI (L2). Idempotente por la
+// unicidad (ciclo, numero, tipo).
+const CORTES_DEL_ANIO = [
+  { numero: 1, tipo: 'conceptual' as const },
+  { numero: 2, tipo: 'cuatrimestral' as const },
+  { numero: 3, tipo: 'conceptual' as const },
+  { numero: 4, tipo: 'cuatrimestral' as const },
+] as const;
+
 async function seed(): Promise<void> {
   const env = loadEnv(process.env);
   const { db, pool } = createDatabase(env.DATABASE_URL);
@@ -81,6 +105,10 @@ async function seed(): Promise<void> {
   // Ids creados en ESTA corrida (segunda corrida idempotente → vacío).
   const areasCreadas: Array<{ id: number; nombre: string }> = [];
   const materiasCreadas: Array<{ id: number; nombre: string }> = [];
+  const cortesCreados: Array<{ id: number; numero: number; tipo: string }> = [];
+  // Holder mutable: la asignación vive dentro del callback de la
+  // transacción (el narrowing de TS no la ve desde afuera).
+  const cicloDeCortes: { ciclo: { id: number; anio: number } | null } = { ciclo: null };
 
   try {
     const passwordHash = await hash(env.SUPER_ADMIN_PASSWORD, BCRYPT_COST);
@@ -153,6 +181,28 @@ async function seed(): Promise<void> {
           .returning({ id: materia.id, nombre: materia.nombre });
         materiasCreadas.push(...insertadas);
       }
+
+      // T4 (S5): los 4 informes oficiales del año del ciclo ACTIVO — el
+      // 'abierto' de mayor año (misma regla que cicloActivo, S8). Si no hay
+      // ciclo abierto, no se siembran cortes (los crea Preceptoría al abrir
+      // el ciclo). Idempotente por (ciclo, numero, tipo).
+      const [cicloActivo] = await tx
+        .select({ id: cicloLectivo.id, anio: cicloLectivo.anio })
+        .from(cicloLectivo)
+        .where(eq(cicloLectivo.estado, 'abierto'))
+        .orderBy(desc(cicloLectivo.anio))
+        .limit(1);
+      if (cicloActivo !== undefined) {
+        const insertados = await tx
+          .insert(corteInforme)
+          .values(CORTES_DEL_ANIO.map((c) => ({ ...c, cicloLectivoId: cicloActivo.id })))
+          .onConflictDoNothing({
+            target: [corteInforme.cicloLectivoId, corteInforme.numero, corteInforme.tipo],
+          })
+          .returning({ id: corteInforme.id, numero: corteInforme.numero, tipo: corteInforme.tipo });
+        cortesCreados.push(...insertados);
+        cicloDeCortes.ciclo = cicloActivo;
+      }
     });
 
     // Resumen sin secretos: nunca se imprime la contraseña ni su hash.
@@ -160,8 +210,14 @@ async function seed(): Promise<void> {
       areasCreadas.length === 0 && materiasCreadas.length === 0
         ? ' mock de áreas/materias ya aplicado (nada nuevo).'
         : ` áreas creadas: ${areasCreadas.map((a) => `${a.nombre} (id ${String(a.id)})`).join(', ') || '—'}; materias creadas: ${materiasCreadas.map((m) => `${m.nombre} (id ${String(m.id)})`).join(', ') || '—'}.`;
+    const resumenCortes =
+      cicloDeCortes.ciclo === null
+        ? ''
+        : cortesCreados.length === 0
+          ? ` Cortes del ciclo ${String(cicloDeCortes.ciclo.anio)} (id ${String(cicloDeCortes.ciclo.id)}): ya sembrados (nada nuevo).`
+          : ` Cortes sembrados en el ciclo ${String(cicloDeCortes.ciclo.anio)} (id ${String(cicloDeCortes.ciclo.id)}): ${cortesCreados.map((c) => `n.º ${String(c.numero)} ${c.tipo} (id ${String(c.id)})`).join(', ')}.`;
     console.log(
-      `Seed aplicado: institución "${INSTITUCION_NOMBRE}", super admin DNI ${env.SUPER_ADMIN_DNI} (rol ${ROLES.ADMIN}, debe_cambiar_contrasena=true), ${String(ESTADOS_ASISTENCIA.length)} estados de asistencia, ${String(VALORES_NOTA.length)} valores de nota.${resumenMock}`,
+      `Seed aplicado: institución "${INSTITUCION_NOMBRE}", super admin DNI ${env.SUPER_ADMIN_DNI} (rol ${ROLES.ADMIN}, debe_cambiar_contrasena=true), ${String(ESTADOS_ASISTENCIA.length)} estados de asistencia, ${String(VALORES_NOTA.length)} valores de nota.${resumenMock}${resumenCortes}`,
     );
   } finally {
     await pool.end();

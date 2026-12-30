@@ -16,6 +16,7 @@ import { SaberesModule } from './modules/saberes/saberes.module';
 import { HorarioModule } from './modules/horario/horario.module';
 import { RegistrosModule } from './modules/registros/registros.module';
 import { ValorNotaModule } from './modules/valor-nota/valor-nota.module';
+import { CierresModule } from './modules/cierres/cierres.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { RolesGuard } from './modules/auth/guards/roles.guard';
 import { OriginGuard } from './modules/auth/guards/origin.guard';
@@ -52,6 +53,7 @@ import { OriginGuard } from './modules/auth/guards/origin.guard';
     HorarioModule,
     RegistrosModule,
     ValorNotaModule,
+    CierresModule,
   ],
   providers: [
     ProblemDetailsFilter,

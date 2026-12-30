@@ -1,0 +1,2 @@
+ALTER TABLE "corte_informe" DROP CONSTRAINT "corte_informe_numero_check";--> statement-breakpoint
+ALTER TABLE "corte_informe" ADD CONSTRAINT "corte_informe_numero_check" CHECK ("corte_informe"."numero" > 0);

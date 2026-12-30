@@ -32,7 +32,11 @@ export const corteInforme = pgTable(
   },
   (t) => [
     unique('corte_informe_ciclo_numero_tipo_uq').on(t.cicloLectivoId, t.numero, t.tipo),
-    check('corte_informe_numero_check', sql`${t.numero} between 1 and 4`),
+    // S5 (L2 de flujo-docente-r211): Preceptoría puede crear más instancias
+    // además de las 4 oficiales (la 5.ª «período complementario», tipo
+    // 'final'). El número ya no se topea en 4: la unicidad (ciclo, numero,
+    // tipo) mantiene la coherencia del catálogo por ciclo.
+    check('corte_informe_numero_check', sql`${t.numero} > 0`),
   ],
 );
 

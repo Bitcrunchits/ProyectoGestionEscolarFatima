@@ -68,6 +68,10 @@ async function bootstrap(): Promise<void> {
       'Valores de nota',
       'Catálogo valor_nota (S2 de flujo-docente-r211): la escala de la celda de Registros (NE, B, MB, OP, AUS, 7-10, AP, EXE, LIB), editable por Preceptoría/Administración.',
     )
+    .addTag(
+      'Cierres',
+      'Cierres de informes y cuatrimestres (S5 de flujo-docente-r211): instancias de corte configurables por Preceptoría (4 sembradas + la 5.ª «período complementario»), saberes exigidos por corte (docente), borrador del curso, «PASAR NOTAS A INFORMES DE PRECEPTORÍA» y registro de Preceptoría con auditoría.',
+    )
     .addTag('Horario')
     .build();
   const document = SwaggerModule.createDocument(app, config);

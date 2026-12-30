@@ -32,5 +32,7 @@ import {
     UsuariosController,
   ],
   providers: [EstructuraService],
+  // Exporta EstructuraService: cierres reutiliza el ciclo activo (S5).
+  exports: [EstructuraService],
 })
 export class EstructuraModule {}

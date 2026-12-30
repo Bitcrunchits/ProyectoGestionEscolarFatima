@@ -43,6 +43,13 @@
       "when": 1798593181452,
       "tag": "0005_tense_senator_kelly",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798593864382,
+      "tag": "0006_lumpy_reavers",
+      "breakpoints": true
     }
   ]
 }
