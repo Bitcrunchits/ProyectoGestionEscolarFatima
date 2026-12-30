@@ -1,21 +1,51 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { useState, type FormEvent } from 'react';
+import { useState, type CSSProperties, type FormEvent, type MouseEvent } from 'react';
 import {
   apiFetch,
   leerDetalleProblema,
   hoyISO,
+  type AsignacionHorariaItem,
   type ClaseItem,
+  type ColumnaItem,
   type EstadoSeguimiento,
   type Pagina,
   type RegistroNomina,
 } from '../lib/api';
-import { useMateriasDocente, useProgramaComision, useTrayectoria } from '../lib/consultas';
+import {
+  useColumnasComision,
+  useMateriasDocente,
+  useProgramaComision,
+  useSesion,
+  useTrayectoria,
+} from '../lib/consultas';
+import {
+  CalendarioSemanal,
+  DIAS_CORTOS,
+  MESES,
+  capitalizar,
+  celdasDelMes,
+  diaISODe,
+  fechaISODe,
+  horaCorta,
+  semanasDe,
+} from '../components/calendario';
 import { SeccionRegistros } from '../components/registros';
 import { SeccionCierres } from '../components/cierres';
 
 /** Tope de temas por clase — espejo del backend (curso.dto, DER §3). */
 const TEMAS_MAX = 20;
+
+/** S6 (b, §2): estilo de los botones de navegación del curso. */
+const ESTILO_BOTON: CSSProperties = {
+  display: 'inline-block',
+  border: '1px solid #556',
+  background: '#e8e8f8',
+  padding: '0.35rem 0.9rem',
+  borderRadius: '4px',
+  textDecoration: 'none',
+  color: '#112',
+};
 
 /**
  * T2 (S4): chip de estado del saber en el formulario de trayectorias.
@@ -117,6 +147,173 @@ function Curso() {
   const unidades = bloqueElegido?.unidades ?? [];
   const unidadElegida = unidades.find((u) => String(u.id) === unidadId);
   const temas = unidadElegida?.temas ?? [];
+
+  // ── S6 (b): docente del curso — es el propio docente logueado (useSesion);
+  // /me/materias no devuelve el nombre y no hace falta backend: la comisión
+  // ya está filtrada por las asignaciones del docente. ──
+  const me = useSesion();
+
+  // ── S6 (b): horario semanal de la comisión (GET /comisiones/:id/
+  // asignaciones-horario — lectura habilitada para el docente de la
+  // comisión; el servicio lo exige contra asignacion_docente). ──
+  const horario = useQuery({
+    queryKey: ['comisiones', id, 'asignaciones-horario'],
+    queryFn: async (): Promise<AsignacionHorariaItem[] | null> => {
+      const res = await apiFetch(`/comisiones/${id}/asignaciones-horario`);
+      if (res.status === 401) {
+        return null;
+      }
+      if (!res.ok) {
+        // 403 «No dictás esta comisión» — detalle verbatim.
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as AsignacionHorariaItem[];
+    },
+    retry: false,
+  });
+
+  // ── S6 (c): columnas de evaluación (fecha + hora) para las etiquetas del
+  // calendario mensual — misma queryKey que la sección Registros (dedup). ──
+  const columnas = useColumnasComision(comisionId);
+
+  const bloquesHorario = (horario.data ?? []).map((a) => a.bloque);
+  const diasConHorario = new Set(bloquesHorario.map((b) => b.diaSemana));
+  const clasesPorFecha = new Map<string, ClaseItem[]>();
+  for (const c of clases.data?.data ?? []) {
+    const lista = clasesPorFecha.get(c.fecha) ?? [];
+    lista.push(c);
+    clasesPorFecha.set(c.fecha, lista);
+  }
+  const columnasPorFecha = new Map<string, ColumnaItem[]>();
+  for (const col of columnas.data ?? []) {
+    const lista = columnasPorFecha.get(col.fecha) ?? [];
+    lista.push(col);
+    columnasPorFecha.set(col.fecha, lista);
+  }
+
+  // El libro abre en el mes actual (§3) y navega con solapas prev/next.
+  const [mesLibro, setMesLibro] = useState(() => {
+    const n = new Date();
+    return { anio: n.getFullYear(), mes: n.getMonth() };
+  });
+  // §3, solapas finales: «Calendario / Lista» — el listado queda como vista
+  // alternativa (fecha → número → demás datos).
+  const [vistaLibro, setVistaLibro] = useState<'calendario' | 'lista'>('calendario');
+  const [diaHint, setDiaHint] = useState<string | null>(null);
+  const hoyLibroISO = fechaISODe(new Date());
+  const ultimaClase = clases.data?.data[0] ?? null; // la lista viene desc por fecha
+
+  function moverMes(delta: number) {
+    setMesLibro((m) => {
+      const mes = m.mes + delta;
+      return mes < 0
+        ? { anio: m.anio - 1, mes: 11 }
+        : mes > 11
+          ? { anio: m.anio + 1, mes: 0 }
+          : { anio: m.anio, mes };
+    });
+  }
+
+  /**
+   * S6 (c, §3): clic en un día → prellena «Abrir clase» con esa fecha y
+   * baja al formulario (la cascada bloque→unidad→temas se conserva tal
+   * cual). Sin horario ese día: hint «Sin horario ese día», pero NO se
+   * bloquea (el docente puede dictar una clase fuera de horario).
+   */
+  function onElegirDia(iso: string) {
+    setFecha(iso);
+    const fecha = new Date(`${iso}T12:00:00`); // mediodía local: sin corrimiento
+    setDiaHint(
+      diasConHorario.has(diaISODe(fecha))
+        ? null
+        : 'Sin horario ese día — igual podés abrir la clase con esa fecha.',
+    );
+    document.getElementById('abrir-clase')?.scrollIntoView({ block: 'start' });
+  }
+
+  // ── S6 (c, §3): clic derecho en un día → «Agendar evaluación» (popover
+  // que crea la columna de Registros con los temas como encabezado). ──
+  const [agendarFecha, setAgendarFecha] = useState<string | null>(null);
+  const [agendarHora, setAgendarHora] = useState('');
+  const [agendarTemas, setAgendarTemas] = useState('');
+  const [agendarBloque, setAgendarBloque] = useState('');
+  const [agendarError, setAgendarError] = useState<string | null>(null);
+  const [agendarOk, setAgendarOk] = useState<ColumnaItem | null>(null);
+
+  const agendarMutation = useMutation({
+    mutationFn: async (dto: {
+      encabezado: string;
+      fecha: string;
+      hora?: string;
+      programaBloqueId: number;
+    }) => {
+      const res = await apiFetch(`/comisiones/${id}/columnas`, {
+        method: 'POST',
+        body: JSON.stringify(dto),
+      });
+      if (!res.ok) {
+        // 403 / 422 (bloque que no es del programa de la comisión) / 400.
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as ColumnaItem;
+    },
+    onSuccess: (columna) => {
+      setAgendarOk(columna);
+      setAgendarError(null);
+      setAgendarTemas('');
+      setAgendarHora('');
+      setAgendarBloque('');
+      void queryClient.invalidateQueries({ queryKey: ['comisiones', id, 'columnas'] });
+      void queryClient.invalidateQueries({ queryKey: ['comisiones', id, 'registros'] });
+    },
+    onError: (err: Error) => {
+      setAgendarError(err.message);
+      setAgendarOk(null);
+    },
+  });
+
+  function onAgendar(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setAgendarError(null);
+    setAgendarOk(null);
+    if (agendarFecha === null) {
+      return;
+    }
+    const temasTexto = agendarTemas.trim();
+    if (temasTexto === '') {
+      setAgendarError(
+        'Los temas a evaluar son obligatorios (van como encabezado de la columna).',
+      );
+      return;
+    }
+    if (agendarBloque === '') {
+      // Espejo del backend CB1: sin bloque no hay columna (sin preselección).
+      setAgendarError('El bloque del programa es obligatorio (CB1).');
+      return;
+    }
+    agendarMutation.mutate({
+      encabezado: temasTexto,
+      fecha: agendarFecha,
+      ...(agendarHora !== '' ? { hora: agendarHora } : {}),
+      programaBloqueId: Number(agendarBloque),
+    });
+  }
+
+  function onMenuDia(e: MouseEvent<HTMLTableCellElement>, iso: string) {
+    // §3: clic derecho en el día agenda una evaluación con esa fecha.
+    e.preventDefault();
+    setAgendarFecha(iso);
+    setAgendarError(null);
+    setAgendarOk(null);
+  }
+
+  // ── S6 (b, §2): búsqueda de la nómina (listado de alumnos del curso). ──
+  const [busquedaNomina, setBusquedaNomina] = useState('');
+  const nominaFiltrada = (nomina.data?.data ?? []).filter((r) =>
+    `${r.alumno.apellido}, ${r.alumno.nombre}`
+      .toLowerCase()
+      .includes(busquedaNomina.trim().toLowerCase()),
+  );
 
   function onCambiarBloque(valor: string) {
     setBloqueId(valor);
@@ -220,12 +417,80 @@ function Curso() {
       <p>
         <Link to="/materias">← Mis materias</Link>
       </p>
-      <h2 style={{ marginBottom: '0.25rem' }}>{titulo}</h2>
-      <p style={{ color: '#555' }}>
-        {comision !== undefined
-          ? `Área ${comision.area.nombre} · Ciclo lectivo ${String(comision.cicloLectivo.anio)}`
-          : 'Cargando datos de la comisión…'}
-      </p>
+
+      {/* S6 (b, §2): datos completos del curso — ciclo lectivo, materia,
+          curso, división y nombre del docente (el propio logueado). */}
+      <section aria-label="Datos del curso">
+        <h2 style={{ marginBottom: '0.25rem' }}>{titulo}</h2>
+        <p style={{ color: '#555', margin: 0 }}>
+          {comision !== undefined
+            ? `Área ${comision.area.nombre} · Ciclo lectivo ${String(comision.cicloLectivo.anio)}`
+            : 'Cargando datos de la comisión…'}
+        </p>
+        <p style={{ margin: '0.25rem 0 0' }}>
+          Docente:{' '}
+          {me.isPending ? '…' : me.data != null ? `${me.data.nombre} ${me.data.apellido}` : 'iniciá sesión'}
+        </p>
+      </section>
+
+      {/* S6 (b, §2): calendario semanal compacto — aside pequeño con los
+          días/horarios de la división, el día actual resaltado y la línea
+          «Próxima clase: …» (cálculo de cliente, components/calendario). */}
+      <aside
+        aria-label="Horario semanal de la comisión"
+        style={{ border: '1px solid #999', padding: '0.75rem 1rem', marginTop: '1rem' }}
+      >
+        <h3 style={{ marginTop: 0, marginBottom: '0.5rem' }}>Horario semanal</h3>
+        {horario.isPending ? (
+          <p>Cargando horario…</p>
+        ) : horario.isError ? (
+          <p role="alert" style={{ color: '#b00020' }}>
+            {horario.error.message}
+          </p>
+        ) : horario.data === null ? (
+          <p>Iniciá sesión para ver el horario.</p>
+        ) : (
+          <CalendarioSemanal bloques={horario.data.map((a) => a.bloque)} />
+        )}
+      </aside>
+
+      {/* S6 (b, §2): Libro de clase / Asistencia / Registros / Cierres como
+          BOTONES. Enfoque: anclas (#id) a las secciones que siguen en la
+          misma página — quedan montadas y no se pierde estado (p. ej. los
+          borradores de Registros). Asistencia entra al detalle de la última
+          clase (la toma de lista vive ahí); sin clases, ancla al libro. */}
+      <nav
+        aria-label="Secciones del curso"
+        style={{ marginTop: '1rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}
+      >
+        <a href="#libro-de-clase" style={ESTILO_BOTON}>
+          Libro de clase
+        </a>
+        {ultimaClase !== null ? (
+          <Link
+            to="/clases/$id"
+            params={{ id: String(ultimaClase.id) }}
+            style={ESTILO_BOTON}
+            title="Toma de lista de la última clase"
+          >
+            Asistencia (Clase {String(ultimaClase.numero)})
+          </Link>
+        ) : (
+          <a
+            href="#libro-de-clase"
+            style={ESTILO_BOTON}
+            title="Todavía no hay clases: abrí una para tomar asistencia"
+          >
+            Asistencia
+          </a>
+        )}
+        <a href="#registros" style={ESTILO_BOTON}>
+          Registros
+        </a>
+        <a href="#cierres" style={ESTILO_BOTON}>
+          Cierres
+        </a>
+      </nav>
 
       {clases.isPending ? (
         <p>Cargando clases…</p>
@@ -238,9 +503,236 @@ function Curso() {
           Iniciá sesión para ver el curso: <Link to="/login">Entrar</Link>
         </p>
       ) : (
-        <section>
-          <h3>Clases {clases.data.data.length > 0 ? `(${String(clases.data.meta.total)})` : ''}</h3>
-          {clases.data.data.length === 0 ? (
+        <section id="libro-de-clase">
+          <h3>
+            Libro de clase{' '}
+            {clases.data.data.length > 0 ? `(${String(clases.data.meta.total)})` : ''}
+          </h3>
+          {/* §3, solapas finales: Calendario (default) / Lista */}
+          <p style={{ margin: '0 0 0.5rem' }}>
+            <button
+              type="button"
+              aria-pressed={vistaLibro === 'calendario'}
+              onClick={() => setVistaLibro('calendario')}
+            >
+              Calendario
+            </button>{' '}
+            <button
+              type="button"
+              aria-pressed={vistaLibro === 'lista'}
+              onClick={() => setVistaLibro('lista')}
+            >
+              Lista
+            </button>
+          </p>
+          {vistaLibro === 'calendario' ? (
+            <div>
+              {/* Solapas de mes (§3): el libro abre en el mes actual */}
+              <p style={{ margin: '0 0 0.5rem' }}>
+                <button type="button" onClick={() => moverMes(-1)}>
+                  ‹ Mes anterior
+                </button>{' '}
+                <strong>
+                  {capitalizar(MESES[mesLibro.mes] ?? '')} {String(mesLibro.anio)}
+                </strong>{' '}
+                <button type="button" onClick={() => moverMes(1)}>
+                  Mes siguiente ›
+                </button>
+              </p>
+              {/* Cuadritos por día, semanas desde lunes (§3) */}
+              <table style={{ borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr>
+                    {DIAS_CORTOS.map((d) => (
+                      <th
+                        key={d}
+                        style={{
+                          border: '1px solid #999',
+                          padding: '0.25rem 0.4rem',
+                          background: '#eee',
+                        }}
+                      >
+                        {d}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {semanasDe(celdasDelMes(mesLibro.anio, mesLibro.mes)).map((fila, i) => (
+                      <tr key={i}>
+                        {fila.map((fecha, j) => {
+                          if (fecha === null) {
+                            return (
+                              <td
+                                key={j}
+                                style={{ border: '1px solid #ccc', background: '#fafafa' }}
+                              />
+                            );
+                          }
+                          const iso = fechaISODe(fecha);
+                          const conHorario = diasConHorario.has(diaISODe(fecha));
+                          return (
+                            <td
+                              key={j}
+                              style={{
+                                border: '1px solid #999',
+                                padding: '0.25rem 0.4rem',
+                                verticalAlign: 'top',
+                                minWidth: '5rem',
+                                cursor: 'pointer',
+                                // §3: resaltado verde claro los días con horario
+                                ...(conHorario ? { background: '#d9f2d9' } : {}),
+                                ...(iso === hoyLibroISO ? { outline: '2px solid #0a7a0a' } : {}),
+                              }}
+                              onClick={() => onElegirDia(iso)}
+                              onContextMenu={(e) => onMenuDia(e, iso)}
+                            >
+                              <strong>{String(fecha.getDate())}</strong>
+                              {/* Clases existentes ese día: marca ✔ → detalle */}
+                              {(clasesPorFecha.get(iso) ?? []).map((c) => (
+                                <div key={`clase-${String(c.id)}`} style={{ fontSize: '0.75rem' }}>
+                                  <Link
+                                    to="/clases/$id"
+                                    params={{ id: String(c.id) }}
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    ✔ Clase {String(c.numero)}
+                                  </Link>
+                                </div>
+                              ))}
+                              {/* Evaluaciones agendadas ese día (columnas): tag */}
+                              {(columnasPorFecha.get(iso) ?? []).map((col) => (
+                                <div
+                                  key={`col-${String(col.id)}`}
+                                  style={{
+                                    fontSize: '0.75rem',
+                                    background: '#e8e8f8',
+                                    border: '1px solid #556',
+                                    marginTop: '0.15rem',
+                                  }}
+                                  title={`Evaluación ${col.identificadorEstable}${
+                                    col.hora !== null ? ` — ${horaCorta(col.hora)} hs` : ''
+                                  }`}
+                                >
+                                  🏷 {col.encabezado}
+                                </div>
+                              ))}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+              <p style={{ color: '#555', fontSize: '0.8rem', margin: '0.25rem 0 0' }}>
+                Verde claro: días con horario de la comisión. Clic en el día: abre «Abrir
+                clase» con esa fecha. Clic derecho: agenda una evaluación (crea la columna
+                en Registros).
+              </p>
+              {diaHint !== null && (
+                <p role="note" style={{ color: '#b8860b', margin: '0.25rem 0 0' }}>
+                  {diaHint}
+                </p>
+              )}
+              {/* S6 (c, §3): popover «Agendar evaluación» — clic derecho en un
+                  día. Interpretación mínima: los temas a evaluar van como
+                  ENCABEZADO de la columna (+ fecha + hora + bloque, CB1);
+                  saberIds queda vacío (se etiquetan después en Registros).
+                  Tras crear, «Abrir en Registros» ancla a la sección. */}
+              {agendarFecha !== null && (
+                <form
+                  onSubmit={onAgendar}
+                  aria-label="Agendar evaluación"
+                  style={{
+                    border: '1px solid #556',
+                    background: '#e8e8f8',
+                    padding: '0.5rem 1rem',
+                    marginTop: '0.75rem',
+                    maxWidth: 460,
+                  }}
+                >
+                  <strong>Agendar evaluación — {agendarFecha}</strong>
+                  <p style={{ color: '#555', margin: '0.25rem 0' }}>
+                    Crea una columna de evaluación en Registros con los temas
+                    como encabezado.
+                  </p>
+                  <p>
+                    <label>
+                      Fecha (el día clickeado)
+                      <br />
+                      <input type="date" value={agendarFecha} readOnly />
+                    </label>
+                  </p>
+                  <p>
+                    <label>
+                      Temas a evaluar (encabezado de la columna) *
+                      <br />
+                      <input
+                        type="text"
+                        value={agendarTemas}
+                        onChange={(e) => setAgendarTemas(e.target.value)}
+                        size={32}
+                        maxLength={200}
+                        required
+                      />
+                    </label>
+                  </p>
+                  <p>
+                    <label>
+                      Hora (opcional)
+                      <br />
+                      <input
+                        type="time"
+                        value={agendarHora}
+                        onChange={(e) => setAgendarHora(e.target.value)}
+                      />
+                    </label>
+                  </p>
+                  <p>
+                    <label>
+                      Bloque del programa * (CB1, sin preselección)
+                      <br />
+                      <select
+                        value={agendarBloque}
+                        onChange={(e) => setAgendarBloque(e.target.value)}
+                      >
+                        <option value="">elegí un bloque…</option>
+                        {bloques.map((b) => (
+                          <option key={b.id} value={String(b.id)}>
+                            {b.codigo} — {b.nombre} (cuatrimestre {String(b.cuatrimestre)})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </p>
+                  {agendarError !== null && (
+                    <p role="alert" style={{ color: '#b00020' }}>
+                      {agendarError}
+                    </p>
+                  )}
+                  {agendarOk !== null && (
+                    <p style={{ color: '#0a7a0a' }}>
+                      Columna {agendarOk.identificadorEstable} creada.{' '}
+                      <a href="#registros">Abrir en Registros</a>
+                    </p>
+                  )}
+                  <button type="submit" disabled={agendarMutation.isPending}>
+                    {agendarMutation.isPending ? 'Agendando…' : 'Agendar evaluación'}
+                  </button>{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAgendarFecha(null);
+                      setAgendarError(null);
+                      setAgendarOk(null);
+                    }}
+                  >
+                    Cerrar
+                  </button>
+                </form>
+              )}
+            </div>
+          ) : clases.data.data.length === 0 ? (
             <p>Todavía no hay clases registradas.</p>
           ) : (
             <ul>
@@ -269,7 +761,7 @@ function Curso() {
       )}
 
       <hr />
-      <section>
+      <section id="nomina">
         <h3>Nómina</h3>
         {comision === undefined ? (
           <p style={{ color: '#777' }}>
@@ -282,13 +774,31 @@ function Curso() {
             {nomina.error.message}
           </p>
         ) : (
-          <ul>
-            {nomina.data.data.map((r) => (
-              <li key={r.id}>
-                {r.alumno.apellido}, {r.alumno.nombre}
-              </li>
-            ))}
-          </ul>
+          <>
+            {/* S6 (b, §2): búsqueda de la nómina por apellido/nombre */}
+            <label>
+              Buscar alumno
+              <br />
+              <input
+                type="search"
+                value={busquedaNomina}
+                onChange={(e) => setBusquedaNomina(e.target.value)}
+                placeholder="apellido o nombre…"
+              />
+            </label>
+            {busquedaNomina.trim() !== '' && (
+              <p style={{ color: '#555', margin: '0.25rem 0' }}>
+                {String(nominaFiltrada.length)} de {String(nomina.data.data.length)} alumnos
+              </p>
+            )}
+            <ul>
+              {nominaFiltrada.map((r) => (
+                <li key={r.id}>
+                  {r.alumno.apellido}, {r.alumno.nombre}
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </section>
 
@@ -442,13 +952,17 @@ function Curso() {
       </section>
 
       <hr />
-      <SeccionRegistros comisionId={comisionId} />
+      <div id="registros">
+        <SeccionRegistros comisionId={comisionId} />
+      </div>
 
       <hr />
-      <SeccionCierres comisionId={comisionId} />
+      <div id="cierres">
+        <SeccionCierres comisionId={comisionId} />
+      </div>
 
       <hr />
-      <section>
+      <section id="abrir-clase">
         <h3>Abrir clase</h3>
         {programa.isPending ? (
           <p>Cargando el programa de la materia…</p>

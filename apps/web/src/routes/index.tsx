@@ -2,11 +2,70 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ROLES } from '@fatima/shared';
 import { apiFetch, leerDetalleProblema } from '../lib/api';
-import { useSesion } from '../lib/consultas';
+import { useCicloActivo, useSesion } from '../lib/consultas';
+import { MiniCalendario, Reloj } from '../components/calendario';
 
 export const Route = createFileRoute('/')({
   component: Inicio,
 });
+
+/**
+ * S6 (a): encabezado institucional del docente — ciclo lectivo activo
+ * (GET /ciclo-activo), fecha/hora (reloj del cliente, actualiza cada
+ * minuto), mini-calendario del mes actual y el nombre del docente. El
+ * aside «Novedades» queda como estado vacío: NO existe backend de
+ * novedades todavía (feature diferida — no se inventan endpoints).
+ */
+function EncabezadoInstitucional({ nombre, apellido }: { nombre: string; apellido: string }) {
+  const ciclo = useCicloActivo();
+  return (
+    <section
+      aria-label="Datos institucionales"
+      style={{
+        display: 'flex',
+        gap: '1.5rem',
+        flexWrap: 'wrap',
+        border: '1px solid #999',
+        padding: '1rem',
+        marginBottom: '1rem',
+      }}
+    >
+      <div style={{ flex: '1 1 260px' }}>
+        <h2 style={{ margin: '0 0 0.5rem' }}>
+          {ciclo.isPending
+            ? 'Ciclo lectivo…'
+            : ciclo.isError
+              ? `No se pudo consultar el ciclo lectivo: ${ciclo.error.message}`
+              : ciclo.data !== null
+                ? `Ciclo lectivo ${String(ciclo.data.anio)}`
+                : 'Sin ciclo lectivo activo'}
+        </h2>
+        <Reloj />
+        <p style={{ margin: '0.25rem 0 0' }}>
+          Docente: {nombre} {apellido}
+        </p>
+      </div>
+      <MiniCalendario />
+      <aside
+        aria-label="Novedades"
+        style={{
+          flex: '1 1 220px',
+          alignSelf: 'flex-start',
+          border: '1px dashed #999',
+          padding: '0.5rem 1rem',
+        }}
+      >
+        <h3 style={{ marginTop: 0 }}>Novedades</h3>
+        {/* S6 (a): novedades del curso — feature diferida: todavía no existe
+            backend de novedades (fechas de exámenes futuros etc.); cuando
+            exista, esta lista se alimenta de él. Por ahora, estado vacío. */}
+        <ul style={{ margin: 0, paddingLeft: '1.1rem', color: '#777' }}>
+          <li>Acá van a aparecer las fechas de exámenes y novedades del curso</li>
+        </ul>
+      </aside>
+    </section>
+  );
+}
 
 function Inicio() {
   const queryClient = useQueryClient();
@@ -44,6 +103,9 @@ function Inicio() {
         </p>
       ) : (
         <div>
+          {me.data.rol === ROLES.DOCENTE && (
+            <EncabezadoInstitucional nombre={me.data.nombre} apellido={me.data.apellido} />
+          )}
           {me.data.debeCambiarContrasena && (
             <p
               role="alert"
