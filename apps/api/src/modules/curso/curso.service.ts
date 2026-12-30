@@ -7,7 +7,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { ROLES } from '@fatima/shared';
 import { DB } from '../../db/db.module';
 import type { Database } from '../../db/client';
@@ -340,11 +340,15 @@ export class CursoService {
   }
 
   /**
-   * S4 (DER §3/§5, ADR 0011): catálogo de programa de la comisión para los
-   * selects dependientes del libro de aula — programa anual de su materia+año
-   * con los bloques habilitados (código+nombre+cuatrimestre), unidades y
-   * temas. Docente de la comisión o Preceptoría (ADR 0008); sin programa
-   * cargado responde { programa: null, bloques: [] }.
+   * S4 (DER §3/§5; S3/S4 de config-materias-ajustes): catálogo de programa
+   * de la comisión para los selects dependientes del libro de aula —
+   * programa anual de su materia+DIVISIÓN+ciclo con los bloques habilitados
+   * (código+nombre+cuatrimestre), unidades y temas. Docente de la comisión
+   * o Preceptoría (ADR 0008). Sin programa cargado responde
+   * { programa: null, bloques: [], importables: […] }: divisiones hermanas
+   * del mismo materia+año+ciclo que YA tienen programa (las propias
+   * asignaciones del docente; Preceptoría/Admin ven todas), para que la web
+   * ofrezca «Importar programa de 1.1». Con programa → importables: [].
    */
   async programaDeComision(
     usuario: UsuarioAutenticado,
@@ -360,13 +364,13 @@ export class CursoService {
       .where(
         and(
           eq(programaAnual.materiaId, ctx.materiaId),
-          eq(programaAnual.cursoId, ctx.cursoId),
+          eq(programaAnual.divisionId, ctx.divisionId),
           eq(programaAnual.cicloLectivoId, ctx.cicloLectivoId),
         ),
       )
       .limit(1);
     if (prog === undefined) {
-      return { programa: null, bloques: [] };
+      return { programa: null, bloques: [], importables: await this.importables(usuario, ctx) };
     }
 
     const pbs = await this.db
@@ -381,7 +385,7 @@ export class CursoService {
       .where(eq(programaBloque.programaAnualId, prog.id))
       .orderBy(asc(programaBloque.orden), asc(programaBloque.id));
     if (pbs.length === 0) {
-      return { programa: { id: prog.id }, bloques: [] };
+      return { programa: { id: prog.id }, bloques: [], importables: [] };
     }
 
     const unidadesFilas = await this.db
@@ -434,7 +438,73 @@ export class CursoService {
             })),
           })),
       })),
+      importables: [],
     };
+  }
+
+  /**
+   * S4 (config-materias-ajustes): divisiones hermanas del mismo
+   * materia+año+ciclo que ya tienen programa anual — comisiones cuya
+   * división comparte curso y ciclo lectivo con el contexto dado, distinta
+   * división, con programa cargado. El DOCENTE ve solo las suyas (asignación
+   * vigente de esa materia/curso); Preceptoría/Admin ven todas (la lectura
+   * ya la autorizó exigirLecturaComision, aunque solo docente/ADMIN pueden
+   * importar). Comision_materia_division_uq garantiza una fila por división.
+   */
+  private async importables(
+    usuario: UsuarioAutenticado,
+    ctx: { materiaId: number; divisionId: number; cursoId: number; cicloLectivoId: number },
+  ): Promise<ImportablePrograma[]> {
+    const hoy = hoyISO();
+    const base = this.db
+      .select({
+        comisionId: comision.id,
+        divisionId: division.id,
+        divisionNombre: division.nombre,
+        cursoNumero: curso.numero,
+        programaId: programaAnual.id,
+      })
+      .from(comision)
+      .innerJoin(division, eq(comision.divisionId, division.id))
+      .innerJoin(curso, eq(division.cursoId, curso.id))
+      .innerJoin(cicloFormativo, eq(curso.cicloFormativoId, cicloFormativo.id))
+      .innerJoin(turno, eq(cicloFormativo.turnoId, turno.id))
+      .innerJoin(cicloLectivo, eq(turno.cicloLectivoId, cicloLectivo.id))
+      .innerJoin(
+        programaAnual,
+        and(
+          eq(programaAnual.materiaId, comision.materiaId),
+          eq(programaAnual.divisionId, division.id),
+          eq(programaAnual.cicloLectivoId, cicloLectivo.id),
+        ),
+      );
+    // El DOCENTE ve solo las comisiones con SU asignación vigente;
+    // Preceptoría/Admin ven todas las hermanas con programa.
+    const conAsignacionPropia =
+      usuario.rol === ROLES.DOCENTE
+        ? base.innerJoin(
+            asignacionDocente,
+            and(
+              eq(asignacionDocente.comisionId, comision.id),
+              eq(asignacionDocente.usuarioId, usuario.id),
+              lte(asignacionDocente.vigenciaDesde, hoy),
+              or(
+                isNull(asignacionDocente.vigenciaHasta),
+                gte(asignacionDocente.vigenciaHasta, hoy),
+              ),
+            ),
+          )
+        : base;
+    return conAsignacionPropia
+      .where(
+        and(
+          eq(comision.materiaId, ctx.materiaId),
+          eq(division.cursoId, ctx.cursoId),
+          eq(cicloLectivo.id, ctx.cicloLectivoId),
+          ne(division.id, ctx.divisionId),
+        ),
+      )
+      .orderBy(asc(division.nombre));
   }
 
   /**
@@ -732,16 +802,25 @@ export class CursoService {
   }
 
   /**
-   * Contexto de la comisión para el programa anual (ADR 0011): materia +
-   * curso del año de cursado + ciclo lectivo del turno de la división.
-   * Público: el módulo saberes lo reutiliza (S1/S5, T1/T2).
+   * Contexto de la comisión para el programa anual (S3 de
+   * config-materias-ajustes): materia + DIVISIÓN + curso del año de
+   * cursado + ciclo lectivo del turno de la división. El programa se
+   * resuelve por (materia, división, ciclo); cursoId queda para derivar
+   * curso_id al crear/importar. Público: los módulos saberes, registros,
+   * cierres y programa lo reutilizan.
    */
   async contextoComision(
     comisionId: number,
-  ): Promise<{ materiaId: number; cursoId: number; cicloLectivoId: number }> {
+  ): Promise<{
+    materiaId: number;
+    divisionId: number;
+    cursoId: number;
+    cicloLectivoId: number;
+  }> {
     const [ctx] = await this.db
       .select({
         materiaId: comision.materiaId,
+        divisionId: division.id,
         cursoId: curso.id,
         cicloLectivoId: cicloLectivo.id,
       })
@@ -760,15 +839,16 @@ export class CursoService {
   }
 
   /**
-   * S3 (DER §3): validación del vínculo clase↔programa antes de escribir.
-   * - programa_bloque habilitado en el programa anual de la materia+año de
-   *   la comisión (inv. 8 base, ADR 0011) → 422 'el bloque no pertenece al
-   *   programa de la comisión';
+   * S3 de config-materias-ajustes: validación del vínculo clase↔programa
+   * antes de escribir.
+   * - programa_bloque habilitado en el programa anual de la
+   *   materia+DIVISIÓN de la comisión (inv. 8 base) → 422 'el bloque no
+   *   pertenece al programa de la comisión';
    * - unidad pertenece a ese programa_bloque → 400 amigable;
    * - cada tema pertenece a la unidad declarada → 422 listando ofensores.
    */
   private async validarVinculoPrograma(
-    ctx: { materiaId: number; cursoId: number; cicloLectivoId: number },
+    ctx: { materiaId: number; divisionId: number; cursoId: number; cicloLectivoId: number },
     programaBloqueId: number,
     unidadId: number,
     temaIds: number[] | undefined,
@@ -781,7 +861,7 @@ export class CursoService {
         and(
           eq(programaBloque.id, programaBloqueId),
           eq(programaAnual.materiaId, ctx.materiaId),
-          eq(programaAnual.cursoId, ctx.cursoId),
+          eq(programaAnual.divisionId, ctx.divisionId),
           eq(programaAnual.cicloLectivoId, ctx.cicloLectivoId),
         ),
       )
@@ -944,6 +1024,8 @@ export interface VinculoClase {
 /**
  * S4: catálogo de programa por comisión — selects dependientes del libro de
  * aula. bloques[].id es programa_bloque.id (lo que la clase declara).
+ * importables (S4 de config-materias-ajustes): divisiones hermanas con
+ * programa cuando la comisión no tiene el suyo (vacío en el resto).
  */
 export interface ProgramaComision {
   programa: { id: number } | null;
@@ -959,6 +1041,17 @@ export interface ProgramaComision {
       temas: Array<{ id: number; nombre: string; numeroJerarquia: number | null }>;
     }>;
   }>;
+  importables: ImportablePrograma[];
+}
+
+/** Comisión de una división hermana (mismo materia+año+ciclo) con programa
+ * anual cargado, fuente de la importación (S4 de config-materias-ajustes). */
+export interface ImportablePrograma {
+  comisionId: number;
+  divisionId: number;
+  divisionNombre: string;
+  cursoNumero: number;
+  programaId: number;
 }
 
 export interface DetalleClase {

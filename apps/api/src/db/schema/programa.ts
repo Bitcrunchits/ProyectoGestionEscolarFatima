@@ -35,8 +35,12 @@ export const bloqueContenido = pgTable(
   ],
 );
 
-// PROGRAMA_ANUAL: compartido por materia + año de cursado + ciclo lectivo
-// (ADR 0011; invariante 11).
+// PROGRAMA_ANUAL: uno por materia + DIVISIÓN + ciclo lectivo (revierte el
+// ADR 0011 de programa compartido por año: el usuario pidió que crear en
+// 1.1 NO espeje en 1.2, con importación opcional desde otra división del
+// mismo año — odd/tasks/config-materias-ajustes.md S3). curso_id se mantiene
+// como columna derivada (redundante, derivada de division y sincronizada al
+// crear) porque programa_division y las FKs compuestas la anclan.
 export const programaAnual = pgTable(
   'programa_anual',
   {
@@ -44,6 +48,9 @@ export const programaAnual = pgTable(
     materiaId: integer('materia_id')
       .notNull()
       .references(() => materia.id, { onDelete: 'restrict' }),
+    divisionId: integer('division_id')
+      .notNull()
+      .references(() => division.id, { onDelete: 'restrict' }),
     cursoId: integer('curso_id')
       .notNull()
       .references(() => curso.id, { onDelete: 'restrict' }),
@@ -55,7 +62,11 @@ export const programaAnual = pgTable(
     ...timestamps(),
   },
   (t) => [
-    unique('programa_anual_materia_curso_ciclo_uq').on(t.materiaId, t.cursoId, t.cicloLectivoId),
+    unique('programa_anual_materia_division_ciclo_uq').on(
+      t.materiaId,
+      t.divisionId,
+      t.cicloLectivoId,
+    ),
     // Destino de la FK compuesta que ancla la activación al mismo curso.
     unique('programa_anual_id_curso_uq').on(t.id, t.cursoId),
   ],

@@ -13,9 +13,11 @@ import {
 import { useMateriasDocente, useProgramaComision, useSaberesPrograma } from '../lib/consultas';
 
 /**
- * S2/S6 (corregido L3): «Configuración de materias» del DOCENTE (DER §5) —
+ * S2/S6 (corregido L3 + ajustes S2-S4 de config-materias): «Configuración de materias» del DOCENTE (DER §5) —
  * inserta el programa proyectado de SU materia: crea el programa anual
- * (materia+curso+ciclo de la comisión, ADR 0011), adjunta bloques del
+ * (materia+DIVISIÓN+ciclo de la comisión: crear en 1.1 NO espeja en 1.2 —
+ * supera el ADR 0011; importación opcional desde otra división), adjunta
+ * bloques del
  * catálogo de Preceptoría (filtrados por el ciclo de la comisión) y carga
  * unidades y temas. Preceptoría/Admin que visiten reciben los 403 de la API
  * (lectura por comisión / escritura del dueño) y se muestran tal cual.
@@ -78,11 +80,13 @@ function ConfiguracionMaterias() {
     }
   }
 
-  // ── Crear programa anual (POST /programas, S2/ADR 0011) ──
+  // ── Crear programa anual (POST /programas, S3 de config-materias-ajustes):
+  // programa POR DIVISIÓN — divisionId en el cuerpo; cursoId lo deriva la
+  // API de la división. ──
   const crearPrograma = useMutation({
     mutationFn: async (dto: {
       materiaId: number;
-      cursoId: number;
+      divisionId: number;
       cicloLectivoId: number;
     }) => {
       const res = await apiFetch('/programas', {
@@ -98,6 +102,32 @@ function ConfiguracionMaterias() {
     },
     onSuccess: (p) => {
       alLograr(`Programa ${String(p.id)} creado.`);
+    },
+    onError: alFallar,
+  });
+
+  // ── Importar programa de otra división (S4 de config-materias-ajustes,
+  // POST /comisiones/:id/programa/importar): copia bloques, unidades,
+  // temas, saberes (S000x nuevos) y vínculos del programa de una división
+  // hermana del mismo año a un programa nuevo de esta división. ──
+  const importarPrograma = useMutation({
+    mutationFn: async (desdeComisionId: number) => {
+      const res = await apiFetch(
+        `/comisiones/${String(comisionId)}/programa/importar`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ desdeComisionId }),
+        },
+      );
+      if (!res.ok) {
+        // 403 dueño / 409 ya tiene programa / 422 origen no hermano:
+        // detalle verbatim.
+        throw new Error(await leerDetalleProblema(res));
+      }
+      return (await res.json()) as { id: number };
+    },
+    onSuccess: (p) => {
+      alLograr(`Programa ${String(p.id)} importado.`);
     },
     onError: alFallar,
   });
@@ -374,7 +404,7 @@ function ConfiguracionMaterias() {
     }
     crearPrograma.mutate({
       materiaId: comision.materia.id,
-      cursoId: comision.curso.id,
+      divisionId: comision.division.id,
       cicloLectivoId: comision.cicloLectivo.id,
     });
   }
@@ -528,10 +558,10 @@ function ConfiguracionMaterias() {
     );
   }
 
+  // S2 (config-materias-ajustes): el encabezado muestra SOLO lo que se
+  // edita — materia + curso y división destacados, SIN área.
   const titulo =
-    comision !== undefined
-      ? `${comision.materia.nombre} — Curso ${String(comision.curso.numero)} · Ciclo lectivo ${String(comision.cicloLectivo.anio)}`
-      : `Comisión ${idParam}`;
+    comision !== undefined ? comision.materia.nombre : `Comisión ${idParam}`;
 
   const bloques = programa.data?.bloques ?? [];
   const adjuntados = new Set(bloques.map((b) => b.codigo));
@@ -547,8 +577,10 @@ function ConfiguracionMaterias() {
       </p>
       <h2 style={{ marginBottom: '0.25rem' }}>{titulo}</h2>
       {comision !== undefined && (
-        <p style={{ color: '#555' }}>
-          {comision.area.nombre} · División {comision.division.nombre}
+        <p style={{ fontSize: '1.1rem', margin: '0.25rem 0 0.5rem' }}>
+          <strong>
+            Curso {String(comision.curso.numero)}.º · División {comision.division.nombre}
+          </strong>
         </p>
       )}
 
@@ -571,23 +603,47 @@ function ConfiguracionMaterias() {
         ) : (
           <section>
             <p>
-              Todavía no hay programa anual para esta materia y año (ADR 0011).
-              Crealo para poder adjuntar bloques, unidades y temas.
+              Todavía no hay programa anual para esta división (cada división
+              tiene su propio programa: lo que creás en una división no se
+              espeja en las otras).
             </p>
+            {(programa.data.importables ?? []).map((imp, indice) => (
+              <p key={imp.comisionId} style={{ margin: '0.35rem 0' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccionError(null);
+                    setAccionOk(null);
+                    importarPrograma.mutate(imp.comisionId);
+                  }}
+                  disabled={importarPrograma.isPending}
+                  style={indice === 0 ? { fontWeight: 'bold' } : undefined}
+                >
+                  {importarPrograma.isPending
+                    ? 'Importando…'
+                    : `Importar programa de ${imp.divisionNombre}`}
+                </button>{' '}
+                <small>
+                  (curso {String(imp.cursoNumero)}.º · ciclo{' '}
+                  {String(comision.cicloLectivo.anio)})
+                </small>
+              </p>
+            ))}
             <button
               type="button"
               onClick={onCrearPrograma}
               disabled={crearPrograma.isPending}
             >
-              {crearPrograma.isPending ? 'Creando…' : 'Crear programa'}
+              {crearPrograma.isPending ? 'Creando…' : 'Crear programa vacío'}
             </button>
           </section>
         )
       ) : (
         <div>
           <p style={{ color: '#555' }}>
-            Programa anual {String(programa.data.programa.id)} (materia + curso +
-            ciclo lectivo, compartido por las divisiones del año).
+            Programa anual {String(programa.data.programa.id)} (materia +
+            división + ciclo lectivo: propio de esta división, no compartido
+            con las demás del año).
           </p>
 
           {comision !== undefined && (

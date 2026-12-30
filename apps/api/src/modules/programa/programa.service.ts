@@ -1,8 +1,10 @@
 import {
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { and, asc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { ROLES } from '@fatima/shared';
@@ -18,23 +20,28 @@ import {
   division,
   programaAnual,
   programaBloque,
+  saber,
   tema,
+  temaSaber,
   turno,
   unidad,
 } from '../../db/schema';
 import { CrudTabla } from '../../common/crud';
 import { traducirErrorPg } from '../../common/db-errors';
+import { siguienteIdentificadorSaber } from '../../common/identificador-saber';
 import { hoyISO } from '../../common/fechas';
 import type { UsuarioAutenticado } from '../auth/auth.constants';
+import { CursoService } from '../curso/curso.service';
 import type {
   CrearPrograma,
   CrearProgramaBloque,
   CrearTema,
   CrearUnidad,
+  ImportarPrograma,
 } from './programa.dto';
 
 /** Contexto del programa anual que la propiedad del docente exige (S2). */
-type ContextoPrograma = { materiaId: number; cursoId: number; cicloLectivoId: number };
+type ContextoPrograma = { materiaId: number; divisionId: number; cicloLectivoId: number };
 
 /**
  * S1/S2 (corregido L3): catálogo de programa (DER §5-§6; ADR 0011).
@@ -53,7 +60,10 @@ export class ProgramaService {
   readonly temas: CrudTabla<typeof tema>;
   private readonly db: Database;
 
-  constructor(@Inject(DB) db: Database) {
+  constructor(
+    @Inject(DB) db: Database,
+    private readonly curso: CursoService,
+  ) {
     this.db = db;
     this.bloquesContenido = new CrudTabla(db, bloqueContenido, {
       nombreRecurso: 'bloque de contenidos',
@@ -96,22 +106,33 @@ export class ProgramaService {
   }
 
   /**
-   * S2 (corregido L3): alta del programa anual compartido (ADR 0011) — la
-   * crea el DOCENTE de la materia (o ADMIN). La unicidad
-   * materia+curso+ciclo (invariante 11, programa_anual_materia_curso_ciclo_uq)
-   * la responde la base como 409; FK inexistente como 400 amigable.
+   * S2 (S3 de config-materias-ajustes): alta del programa anual — uno por
+   * materia + DIVISIÓN + ciclo lectivo. La crea el DOCENTE de la materia
+   * (o ADMIN). El cuerpo trae divisionId; cursoId se deriva de la división
+   * (columna redundante que se mantiene sincronizada). La unicidad
+   * materia+división+ciclo (programa_anual_materia_division_ciclo_uq) la
+   * responde la base como 409; FK inexistente como 400 amigable.
    */
   async crearPrograma(
     usuario: UsuarioAutenticado,
     data: CrearPrograma,
   ): Promise<typeof programaAnual.$inferSelect> {
     await this.exigirDuenoPrograma(usuario, data);
+    const [div] = await this.db
+      .select({ cursoId: division.cursoId })
+      .from(division)
+      .where(eq(division.id, data.divisionId))
+      .limit(1);
+    if (div === undefined) {
+      throw new NotFoundException(`división ${String(data.divisionId)} no encontrada`);
+    }
     try {
       const [nuevo] = await this.db
         .insert(programaAnual)
         .values({
           materiaId: data.materiaId,
-          cursoId: data.cursoId,
+          divisionId: data.divisionId,
+          cursoId: div.cursoId,
           cicloLectivoId: data.cicloLectivoId,
           versionReferencia: data.versionReferencia ?? null,
         })
@@ -124,16 +145,206 @@ export class ProgramaService {
   }
 
   /**
-   * S2: programas anuales, paginados y filtrables por materia, curso y ciclo
-   * lectivo (la web de configuración consulta por año).
+   * S4 (config-materias-ajustes): importación del programa de OTRA división
+   * del mismo materia+año+ciclo a la comisión destino, que no debe tener
+   * programa propio. La pide el DOCENTE dueño de la comisión destino (mismo
+   * exigirDuenoPrograma) o ADMIN. Copia en UNA transacción: programa_bloque
+   * (vínculos al catálogo), unidades, temas, saberes (identificadores S000x
+   * NUEVOS, revisión 1) y sus vínculos tema_saber. NO copia
+   * comision_saber/seguimientos/columnas: se provisionan desde el programa
+   * de cada comisión. Devuelve el programa nuevo; el docente puede editarlo
+   * todo después con los endpoints existentes.
+   */
+  async importarPrograma(
+    usuario: UsuarioAutenticado,
+    comisionId: number,
+    data: ImportarPrograma,
+  ): Promise<typeof programaAnual.$inferSelect> {
+    const ctxDestino = await this.curso.contextoComision(comisionId);
+    await this.exigirDuenoPrograma(usuario, {
+      materiaId: ctxDestino.materiaId,
+      divisionId: ctxDestino.divisionId,
+      cicloLectivoId: ctxDestino.cicloLectivoId,
+    });
+
+    const [existente] = await this.db
+      .select({ id: programaAnual.id })
+      .from(programaAnual)
+      .where(
+        and(
+          eq(programaAnual.materiaId, ctxDestino.materiaId),
+          eq(programaAnual.divisionId, ctxDestino.divisionId),
+          eq(programaAnual.cicloLectivoId, ctxDestino.cicloLectivoId),
+        ),
+      )
+      .limit(1);
+    if (existente !== undefined) {
+      throw new ConflictException('la comisión ya tiene programa');
+    }
+
+    const ctxOrigen = await this.curso.contextoComision(data.desdeComisionId);
+    if (
+      ctxOrigen.materiaId !== ctxDestino.materiaId ||
+      ctxOrigen.cursoId !== ctxDestino.cursoId ||
+      ctxOrigen.cicloLectivoId !== ctxDestino.cicloLectivoId ||
+      ctxOrigen.divisionId === ctxDestino.divisionId
+    ) {
+      throw new UnprocessableEntityException(
+        'el programa a importar debe ser de la misma materia y año en otra división',
+      );
+    }
+
+    const [progOrigen] = await this.db
+      .select()
+      .from(programaAnual)
+      .where(
+        and(
+          eq(programaAnual.materiaId, ctxOrigen.materiaId),
+          eq(programaAnual.divisionId, ctxOrigen.divisionId),
+          eq(programaAnual.cicloLectivoId, ctxOrigen.cicloLectivoId),
+        ),
+      )
+      .limit(1);
+    if (progOrigen === undefined) {
+      throw new UnprocessableEntityException(
+        `la comisión ${String(data.desdeComisionId)} no tiene programa`,
+      );
+    }
+
+    try {
+      return await this.db.transaction(async (tx) => {
+        const [nuevo] = await tx
+          .insert(programaAnual)
+          .values({
+            materiaId: ctxDestino.materiaId,
+            divisionId: ctxDestino.divisionId,
+            cursoId: ctxDestino.cursoId,
+            cicloLectivoId: ctxDestino.cicloLectivoId,
+            versionReferencia: '1',
+          })
+          .returning();
+        // returning() de un INSERT simple siempre trae una fila.
+        const programaNuevo = nuevo as typeof programaAnual.$inferSelect;
+
+        const bloquesOrigen = await tx
+          .select()
+          .from(programaBloque)
+          .where(eq(programaBloque.programaAnualId, progOrigen.id))
+          .orderBy(asc(programaBloque.orden), asc(programaBloque.id));
+        const unidadesMap = new Map<number, number>();
+        const temasMap = new Map<number, number>();
+        for (const pb of bloquesOrigen) {
+          const [pbCreado] = await tx
+            .insert(programaBloque)
+            .values({
+              programaAnualId: programaNuevo.id,
+              bloqueContenidoId: pb.bloqueContenidoId,
+              orden: pb.orden,
+            })
+            .returning();
+          // returning() de un INSERT simple siempre trae una fila.
+          const pbNuevo = pbCreado as typeof programaBloque.$inferSelect;
+          const unidadesOrigen = await tx
+            .select()
+            .from(unidad)
+            .where(eq(unidad.programaBloqueId, pb.id))
+            .orderBy(asc(unidad.orden), asc(unidad.id));
+          for (const u of unidadesOrigen) {
+            const [uNuevaCreada] = await tx
+              .insert(unidad)
+              .values({
+                programaBloqueId: pbNuevo.id,
+                nombre: u.nombre,
+                letraJerarquia: u.letraJerarquia,
+                orden: u.orden,
+              })
+              .returning();
+            const uNueva = uNuevaCreada as typeof unidad.$inferSelect;
+            unidadesMap.set(u.id, uNueva.id);
+            const temasOrigen = await tx
+              .select()
+              .from(tema)
+              .where(eq(tema.unidadId, u.id))
+              .orderBy(asc(tema.orden), asc(tema.id));
+            for (const t of temasOrigen) {
+              const [tNuevoCreado] = await tx
+                .insert(tema)
+                .values({
+                  unidadId: uNueva.id,
+                  nombre: t.nombre,
+                  numeroJerarquia: t.numeroJerarquia,
+                  orden: t.orden,
+                })
+                .returning();
+              const tNuevo = tNuevoCreado as typeof tema.$inferSelect;
+              temasMap.set(t.id, tNuevo.id);
+            }
+          }
+        }
+
+        const saberesOrigen = await tx
+          .select()
+          .from(saber)
+          .where(eq(saber.programaAnualId, progOrigen.id))
+          .orderBy(asc(saber.id));
+        for (const s of saberesOrigen) {
+          const identificador = await siguienteIdentificadorSaber(tx);
+          const [sNuevoCreado] = await tx
+            .insert(saber)
+            .values({
+              programaAnualId: programaNuevo.id,
+              // Columna legacy: se copia solo si la unidad origen también se
+              // copió (se mapea a la nueva); si no, queda null.
+              unidadId:
+                s.unidadId !== null ? (unidadesMap.get(s.unidadId) ?? null) : null,
+              identificadorEstable: identificador,
+              texto: s.texto,
+              nodalMinimo: s.nodalMinimo,
+              revisionActual: 1,
+            })
+            .returning();
+          const sNuevo = sNuevoCreado as typeof saber.$inferSelect;
+          const vinculos = await tx
+            .select({ temaId: temaSaber.temaId })
+            .from(temaSaber)
+            .where(eq(temaSaber.saberId, s.id));
+          const temasDestino = vinculos
+            .map((v) => temasMap.get(v.temaId))
+            .filter((t): t is number => t !== undefined);
+          if (temasDestino.length > 0) {
+            await tx
+              .insert(temaSaber)
+              .values(temasDestino.map((temaId) => ({ temaId, saberId: sNuevo.id })))
+              .onConflictDoNothing();
+          }
+        }
+        return programaNuevo;
+      });
+    } catch (error) {
+      traducirErrorPg(error);
+    }
+  }
+
+  /**
+   * S2: programas anuales, paginados y filtrables por materia, división,
+   * curso y ciclo lectivo (la web de configuración consulta por año y
+   * división).
    */
   async listarProgramas(
     page: number,
     pageSize: number,
-    filtros: { materiaId?: number; cursoId?: number; cicloLectivoId?: number },
+    filtros: {
+      materiaId?: number;
+      divisionId?: number;
+      cursoId?: number;
+      cicloLectivoId?: number;
+    },
   ): Promise<{ data: Array<typeof programaAnual.$inferSelect>; total: number }> {
     const condiciones = [
       filtros.materiaId === undefined ? undefined : eq(programaAnual.materiaId, filtros.materiaId),
+      filtros.divisionId === undefined
+        ? undefined
+        : eq(programaAnual.divisionId, filtros.divisionId),
       filtros.cursoId === undefined ? undefined : eq(programaAnual.cursoId, filtros.cursoId),
       filtros.cicloLectivoId === undefined
         ? undefined
@@ -418,12 +629,13 @@ export class ProgramaService {
   }
 
   /**
-   * S2 (corregido L3): propiedad del programa (DER §5 «Configuración de
-   * materias»). ADMIN siempre; el DOCENTE necesita asignación vigente en
-   * una comisión de la MISMA materia, del MISMO curso y del MISMO ciclo
-   * lectivo del programa (comisión → división → curso → ciclo formativo →
-   * turno → ciclo lectivo). Preceptoría no llega: el guard de roles del
-   * controlador la corta antes. Público: el módulo saberes lo reutiliza
+   * S2 (S3 de config-materias-ajustes): propiedad del programa (DER §5
+   * «Configuración de materias»). ADMIN siempre; el DOCENTE necesita
+   * asignación vigente en una comisión de la MISMA materia, de la MISMA
+   * división y del MISMO ciclo lectivo del programa (comisión → división →
+   * turno → ciclo lectivo; antes del cambio por división, materia+curso
+   * permitía cualquier división del año). Preceptoría no llega: el guard de
+   * roles del controlador la corta antes. Público: el módulo saberes lo reutiliza
    * para exigir dueño de unidad/saber (S1, L1).
    */
   async exigirDuenoPrograma(
@@ -447,7 +659,7 @@ export class ProgramaService {
         and(
           eq(asignacionDocente.usuarioId, usuario.id),
           eq(comision.materiaId, programa.materiaId),
-          eq(division.cursoId, programa.cursoId),
+          eq(division.id, programa.divisionId),
           eq(cicloLectivo.id, programa.cicloLectivoId),
           lte(asignacionDocente.vigenciaDesde, hoy),
           or(

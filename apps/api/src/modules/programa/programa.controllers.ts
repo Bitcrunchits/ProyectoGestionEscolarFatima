@@ -29,6 +29,7 @@ import {
   crearProgramaSchema,
   crearTemaSchema,
   crearUnidadSchema,
+  importarProgramaSchema,
   programaFiltrosSchema,
 } from './programa.dto';
 
@@ -95,12 +96,44 @@ export class BloquesContenidoController {
 }
 
 /**
- * S2 (corregido L3): programa anual compartido por materia+año (ADR 0011) —
- * lo crea/edita el DOCENTE de la materia (o ADMIN); Preceptoría NO (solo
- * sus bloques). POST crea el programa (unicidad materia+curso+ciclo → 409);
- * los bloques habilitados se vinculan con POST /programas/:id/bloques
- * (programa_bloque). El servicio valida la propiedad contra
- * asignacion_docente (403 'no dictás esta materia en este año/ciclo').
+ * S4 (config-materias-ajustes): importa el programa de otra división del
+ * mismo materia+año+ciclo a la comisión destino (POST
+ * /comisiones/:id/programa/importar). Lo pide el DOCENTE dueño de la
+ * comisión destino (el servicio lo exige con exigirDuenoPrograma) o el
+ * ADMIN; Preceptoría NO. 409 si la comisión ya tiene programa; 422 si el
+ * origen no es una división hermana con programa.
+ */
+@ApiTags('Programa')
+@Roles(ROLES.DOCENTE, ROLES.ADMIN)
+@Controller('comisiones/:id/programa')
+export class ComisionProgramaImportarController {
+  constructor(private readonly programa: ProgramaService) {}
+
+  /** Copia la estructura del programa origen a un programa nuevo de la
+   * división de esta comisión; devuelve el programa creado. */
+  @Post('importar')
+  importar(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: RequestConUsuario,
+    @Body() body: unknown,
+  ) {
+    return this.programa.importarPrograma(
+      usuarioDe(req),
+      id,
+      parsearDto(importarProgramaSchema, body),
+    );
+  }
+}
+
+/**
+ * S2 (S3 de config-materias-ajustes): programa anual POR DIVISIÓN — lo
+ * crea/edita el DOCENTE de la materia (o ADMIN); Preceptoría NO (solo sus
+ * bloques). POST crea el programa (cuerpo {materiaId, divisionId,
+ * cicloLectivoId}, cursoId derivado de la división; unicidad
+ * materia+división+ciclo → 409); los bloques habilitados se vinculan con
+ * POST /programas/:id/bloques (programa_bloque). El servicio valida la
+ * propiedad contra asignacion_docente (403 'no dictás esta materia en
+ * este año/ciclo').
  */
 @ApiTags('Programa')
 @Controller('programas')

@@ -68,20 +68,32 @@ export const bloqueContenidoFiltrosSchema = z.object({
 });
 
 /**
- * S2: programa anual compartido por materia+año (ADR 0011). La unicidad
- * materia+curso+ciclo (invariante 11) vive en programa_anual_..._uq.
+ * S2 (S3 de config-materias-ajustes): programa anual POR DIVISIÓN. El
+ * cuerpo trae divisionId (cursoId se deriva de la división en el servicio
+ * — CAMBIO de DTO: antes {materiaId, cursoId, cicloLectivoId} con programa
+ * compartido por año, ADR 0011). La unicidad materia+división+ciclo vive
+ * en programa_anual_materia_division_ciclo_uq.
  */
 export const crearProgramaSchema = z.object({
   materiaId: idPositivo('materiaId'),
-  cursoId: idPositivo('cursoId'),
+  divisionId: idPositivo('divisionId'),
   cicloLectivoId: idPositivo('cicloLectivoId'),
   versionReferencia: z.string().trim().max(500, 'máximo 500 caracteres').nullish(),
 });
 
 export const programaFiltrosSchema = z.object({
   materiaId: idPositivo('materiaId').optional(),
+  divisionId: idPositivo('divisionId').optional(),
   cursoId: idPositivo('cursoId').optional(),
   cicloLectivoId: idPositivo('cicloLectivoId').optional(),
+});
+
+/**
+ * S4 (config-materias-ajustes): importación del programa de otra división
+ * del mismo materia+año+ciclo a la comisión indicada en la ruta.
+ */
+export const importarProgramaSchema = z.object({
+  desdeComisionId: idPositivo('desdeComisionId'),
 });
 
 /** Habilitación de un bloque de contenidos en el programa (programa_bloque). */
@@ -118,6 +130,7 @@ export const actualizarTemaSchema = crearTemaSchema.partial();
 
 export type CrearBloqueContenido = z.infer<typeof crearBloqueContenidoSchema>;
 export type CrearPrograma = z.infer<typeof crearProgramaSchema>;
+export type ImportarPrograma = z.infer<typeof importarProgramaSchema>;
 export type CrearProgramaBloque = z.infer<typeof crearProgramaBloqueSchema>;
 export type CrearUnidad = z.infer<typeof crearUnidadSchema>;
 export type CrearTema = z.infer<typeof crearTemaSchema>;

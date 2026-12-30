@@ -24,6 +24,7 @@ import {
 } from '../../db/schema';
 import { CrudTabla } from '../../common/crud';
 import { traducirErrorPg } from '../../common/db-errors';
+import { siguienteIdentificadorSaber } from '../../common/identificador-saber';
 import type { UsuarioAutenticado } from '../auth/auth.constants';
 import { CursoService } from '../curso/curso.service';
 import { ProgramaService } from '../programa/programa.service';
@@ -665,22 +666,15 @@ export class SaberesService {
    * clase). Los identificadores no numéricos (importaciones futuras) no
    * participan del conteo.
    */
+  /** Delegado del helper compartido (mismo esquema S000x global). */
   private async siguienteIdentificador(cliente: Cliente = this.db): Promise<string> {
-    const [fila] = await cliente
-      .select({
-        maximo: sql<
-          number | null
-        >`max(substring(${saber.identificadorEstable} from 2)::int)`,
-      })
-      .from(saber)
-      .where(sql`${saber.identificadorEstable} ~ '^S[0-9]+$'`);
-    const siguiente = (fila?.maximo ?? 0) + 1;
-    return `S${String(siguiente).padStart(4, '0')}`;
+    return siguienteIdentificadorSaber(cliente);
   }
 
   /**
-   * Programa anual de la comisión (materia+año+ciclo, ADR 0011); null si
-   * la materia y año todavía no tienen programa cargado.
+   * Programa anual de la comisión (materia+DIVISIÓN+ciclo, S3 de
+   * config-materias-ajustes); null si la división todavía no tiene
+   * programa cargado.
    */
   private async programaAnualDeComision(
     comisionId: number,
@@ -692,7 +686,7 @@ export class SaberesService {
       .where(
         and(
           eq(programaAnual.materiaId, ctx.materiaId),
-          eq(programaAnual.cursoId, ctx.cursoId),
+          eq(programaAnual.divisionId, ctx.divisionId),
           eq(programaAnual.cicloLectivoId, ctx.cicloLectivoId),
         ),
       )

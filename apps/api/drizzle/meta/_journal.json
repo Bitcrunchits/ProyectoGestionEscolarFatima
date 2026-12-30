@@ -57,6 +57,13 @@
       "when": 1798596657674,
       "tag": "0007_perfect_millenium_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798663778673,
+      "tag": "0008_worried_quentin_quire",
+      "breakpoints": true
     }
   ]
 }

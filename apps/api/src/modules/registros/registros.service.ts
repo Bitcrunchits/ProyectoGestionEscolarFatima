@@ -594,8 +594,9 @@ export class RegistrosService {
   }
 
   /**
-   * CB1 (ADR 0011): el bloque debe estar habilitado en el programa anual
-   * de la materia+año de la comisión; 422 con el mensaje estándar si no.
+   * CB1 (S3 de config-materias-ajustes): el bloque debe estar habilitado en
+   * el programa anual de la materia+DIVISIÓN de la comisión; 422 con el
+   * mensaje estándar si no.
    */
   private async exigirBloqueDelPrograma(comisionId: number, programaBloqueId: number): Promise<void> {
     const ctx = await this.curso.contextoComision(comisionId);
@@ -607,7 +608,7 @@ export class RegistrosService {
         and(
           eq(programaBloque.id, programaBloqueId),
           eq(programaAnual.materiaId, ctx.materiaId),
-          eq(programaAnual.cursoId, ctx.cursoId),
+          eq(programaAnual.divisionId, ctx.divisionId),
           eq(programaAnual.cicloLectivoId, ctx.cicloLectivoId),
         ),
       )

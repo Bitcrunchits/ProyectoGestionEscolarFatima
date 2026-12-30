@@ -163,16 +163,31 @@ export interface BloqueCatalogo {
   unidades: UnidadCatalogo[];
 }
 
-/** Catálogo de programa de una comisión (S4): selects dependientes del libro de aula. */
+/** Comisión de una división hermana (mismo materia+año+ciclo) con programa
+ * cargado — fuente de «Importar programa de …» (S4 de config-materias-ajustes). */
+export interface ProgramaImportable {
+  comisionId: number;
+  divisionId: number;
+  divisionNombre: string;
+  cursoNumero: number;
+  programaId: number;
+}
+
+/** Catálogo de programa de una comisión (S4): selects dependientes del libro de aula.
+ * importables (S4 de config-materias-ajustes): hermanas con programa cuando
+ * esta comisión no tiene el suyo; vacío en el resto. */
 export interface ProgramaComision {
   programa: { id: number } | null;
   bloques: BloqueCatalogo[];
+  importables: ProgramaImportable[];
 }
 
-/** Programa anual compartido por materia+año (S2, ADR 0011). */
+/** Programa anual por materia+división+ciclo (S3 de config-materias-ajustes;
+ * supera el ADR 0011 de programa compartido por año). */
 export interface ProgramaAnualItem {
   id: number;
   materiaId: number;
+  divisionId: number;
   cursoId: number;
   cicloLectivoId: number;
   versionReferencia: string | null;
